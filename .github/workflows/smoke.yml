@@ -1,0 +1,100 @@
+name: EMBAROUGE US Automation Suite
+
+on:
+  # Daily full suite at 09:30 UTC = 3:00 PM IST.
+  schedule:
+    - cron: '30 9 * * *'
+  # Manual trigger from the Actions tab
+  workflow_dispatch:
+  # Also run on pushes to main
+  # push:
+  #   branches: [main]
+
+# Never let two runs hit the live storefront at once.
+concurrency:
+  group: embarouge-us-automation-suite
+  cancel-in-progress: false
+
+jobs:
+  smoke:
+    # The daily run belongs to the team repository. Any other copy of this
+    # repo -- a personal one, a fork -- keeps the code without inheriting
+    # the schedule: it would drive the same suite against the same live
+    # storefront, doubling the load on production and reporting the same
+    # results twice. A copy can still be run deliberately from the Actions
+    # tab; only the automatic triggers are held back.
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || github.repository == 'Guardian-Web-Automation/EmbarougeUS-automation'
+    runs-on: ubuntu-latest
+    # Full suite: 536 tests x 3 projects on 2 workers is ~40-60 min, plus
+    # CI retries (2). 150 leaves headroom without letting a hung run linger.
+    timeout-minutes: 150
+    # Job-level env so the Slack step's `if:` can read the secret
+    # (a step's own step-level env is NOT visible to that step's `if`).
+    env:
+      SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Playwright browsers
+        # Chromium covers desktop-chrome and mobile-chrome (Pixel 7);
+        # mobile-safari (iPhone 14) needs WebKit. Installing only chromium
+        # fails every mobile-safari test with a missing-executable error.
+        run: npx playwright install --with-deps chromium webkit
+
+      - name: Run full test suite
+        # All specs, all 3 projects (desktop-chrome, mobile-chrome, mobile-safari).
+        # CI=true (set by Actions) makes playwright.config.ts write
+        # results/results.json and results/junit.xml for the report steps.
+        run: npm test
+        env:
+          # Optional: set repo variable BASE_URL to target a different environment.
+          BASE_URL: ${{ vars.BASE_URL }}
+          # Optional: set repo variable BRAND to run another brand from src/brand.config.ts.
+          BRAND: ${{ vars.BRAND }}
+
+      - name: Upload HTML report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-${{ github.run_number }}
+          path: playwright-report
+          retention-days: 30
+
+      - name: Upload JUnit results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: junit-results-${{ github.run_number }}
+          path: results/junit.xml
+          retention-days: 30
+
+      - name: Update Google Sheet report
+        if: always()
+        continue-on-error: true
+        env:
+          SHEET_WEBHOOK_URL: ${{ secrets.SHEET_WEBHOOK_URL }}
+          SHEET_TOKEN: ${{ secrets.SHEET_TOKEN }}
+          PROJECT_NAME: EMBAROUGE US
+          RESULTS_FILE: results/junit.xml
+        run: node .github/scripts/report-to-sheet.mjs
+
+
+      - name: Send Slack notification
+        if: always() && env.SLACK_WEBHOOK_URL != ''
+        env:
+          JOB_STATUS: ${{ job.status }}
+          EVENT: ${{ github.event_name }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: node .github/scripts/slack-report.mjs
