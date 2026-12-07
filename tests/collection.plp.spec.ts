@@ -12,9 +12,9 @@
  *
  *   npx playwright test tests/collection.plp.spec.ts --project=desktop-chrome
  */
-import { Locator, Page } from '@playwright/test';
+import { Locator } from '@playwright/test';
 import { brand } from '../src/brand.config';
-import { expect, test } from '../src/fixtures';
+import { expect, skipAsSoldOut, skipIfSoldOut, test } from '../src/fixtures';
 import { App, ProductCard, createPages } from '../src/pages';
 import {
   MULTI_BUY,
@@ -45,52 +45,35 @@ const tabPath = (label: string): string => {
 };
 
 /**
- * Runs `work` over `items` in CONCURRENCY extra tabs of the same context.
- * The tabs are opened one at a time and reused, as WebKit loses track of
- * the context when several are created at once, and left for the context
- * to close, as WebKit can hang closing a tab by itself.
+ * The first `count` single cards in the grid whose ADD TO CART is enabled.
+ * Skips the test when sold-out singles leave too few.
  */
-async function inTabs<T, R>(
-  page: Page,
-  items: T[],
-  work: (tab: Page, item: T) => Promise<R>,
-): Promise<R[]> {
-  const tabs: Page[] = [];
-  const results: R[] = [];
-
-  for (let index = 0; index < CONCURRENCY; index += 1) {
-    tabs.push(await page.context().newPage());
-  }
-
-  for (let start = 0; start < items.length; start += CONCURRENCY) {
-    results.push(
-      ...(await Promise.all(
-        items
-          .slice(start, start + CONCURRENCY)
-          .map((item, index) => work(tabs[index], item)),
-      )),
-    );
-  }
-
-  return results;
-}
-
-/** The first `count` single cards in the grid whose ADD TO CART is enabled. */
 async function addableSingles(
   app: App,
   scope: Locator,
   count: number,
 ): Promise<ProductCard[]> {
   const found: ProductCard[] = [];
+  const soldOut: string[] = [];
 
   for (const card of await app.collection.cardsIn(scope)) {
-    if (SINGLES.has(await card.handleText()) && !(await card.isSoldOut())) {
-      found.push(card);
+    const handle = await card.handleText();
+
+    if (SINGLES.has(handle)) {
+      if (await card.isSoldOut()) {
+        soldOut.push(handle);
+      } else {
+        found.push(card);
+      }
     }
 
     if (found.length === count) {
       return found;
     }
+  }
+
+  if (soldOut.length) {
+    skipAsSoldOut(soldOut.join(', '));
   }
 
   throw new Error(`Fewer than ${count} single perfumes can be added`);
@@ -273,6 +256,7 @@ test.describe(`${brand.name} collection page`, () => {
   test('EMB_PLP_POS_013 - ADD TO CART adds the product and opens the drawer @smoke', async ({
     page,
   }) => {
+    await skipIfSoldOut(page, 'Amarouge');
     const app = createPages(page);
     await app.collection.open(all);
 
@@ -574,22 +558,27 @@ test.describe(`${brand.name} collection page`, () => {
     });
 
     await test.step('Every product page shows the card price', async () => {
-      const mismatches = await inTabs(page, cards, async (tab, card) => {
-        const pdp = createPages(tab).product;
-        await pdp.open(card.handle);
-        const price = await pdp.currentPrice();
-        const compareAt = await pdp.comparePrice.count();
+      const mismatches: string[] = [];
 
-        if (price !== card.price) {
-          return `${card.name}: card ${card.price}, PDP ${price}`;
-        }
+      for (let start = 0; start < cards.length; start += CONCURRENCY) {
+        await Promise.all(
+          cards.slice(start, start + CONCURRENCY).map(async (card) => {
+            const { price, compareAt } = await app.product.servedPrice(
+              card.handle,
+            );
 
-        return compareAt !== Number(SHOW_COMPARE_AT)
-          ? `${card.name}: PDP shows a compare-at price`
-          : '';
-      });
+            if (price !== card.price) {
+              mismatches.push(`${card.name}: card ${card.price}, PDP ${price}`);
+            } else if (compareAt !== SHOW_COMPARE_AT) {
+              mismatches.push(
+                `${card.name}: PDP ${compareAt ? 'shows' : 'lacks'} a compare-at price`,
+              );
+            }
+          }),
+        );
+      }
 
-      expect(mismatches.filter(Boolean)).toEqual([]);
+      expect(mismatches).toEqual([]);
     });
   });
 

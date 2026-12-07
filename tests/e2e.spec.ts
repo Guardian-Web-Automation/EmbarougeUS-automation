@@ -14,7 +14,13 @@
  */
 import { Locator } from '@playwright/test';
 import { brand } from '../src/brand.config';
-import { expect, test } from '../src/fixtures';
+import {
+  expect,
+  isSoldOut,
+  skipAsSoldOut,
+  skipIfSoldOut,
+  test,
+} from '../src/fixtures';
 import {
   App,
   createPages,
@@ -102,9 +108,13 @@ async function addTwoFromListing(app: App): Promise<void> {
   await expectTotal(app, TWO_SINGLES);
 }
 
-/** The first link among `links` to an in-stock single other than `except`. */
+/**
+ * The first link among `links` to an in-stock single other than `except`.
+ * Skips the test when every one offered is sold out on live.
+ */
 async function inStockSingle(links: Locator, except: string): Promise<Locator> {
   await expect(links.first()).toBeAttached();
+  const soldOut: string[] = [];
 
   for (let index = 0; index < (await links.count()); index += 1) {
     const handle = handleOf(
@@ -112,8 +122,16 @@ async function inStockSingle(links: Locator, except: string): Promise<Locator> {
     );
 
     if (IN_STOCK.includes(handle) && handle !== except) {
-      return links.nth(index);
+      if (!(await isSoldOut(links.page(), handle))) {
+        return links.nth(index);
+      }
+
+      soldOut.push(handle);
     }
+  }
+
+  if (soldOut.length) {
+    skipAsSoldOut(soldOut.join(', '));
   }
 
   throw new Error('No in-stock single is offered');
@@ -123,6 +141,7 @@ test.describe(`${brand.name} end-to-end journeys`, () => {
   test(`EMB_E2E_E2E_002 - Menu > BYOB > pick 2 > View your box > CHECKOUT at ${money(BOX2)} @e2e`, async ({
     page,
   }) => {
+    await skipIfSoldOut(page, AMAROUGE.handle, URBAN_OUD.handle);
     const app = createPages(page);
     const byob = menuLink('BYOB');
 
@@ -157,6 +176,7 @@ test.describe(`${brand.name} end-to-end journeys`, () => {
   test(`EMB_E2E_E2E_003 - add 1, add 1 more (15% off), remove 1 > CHECKOUT at ${money(UNIT_PRICE)} with no discount @e2e`, async ({
     page,
   }) => {
+    await skipIfSoldOut(page, AMAROUGE.handle, URBAN_OUD.handle);
     const app = createPages(page);
 
     await test.step(`${AMAROUGE.name}: ${money(UNIT_PRICE)}, no 15% yet`, async () => {
@@ -187,6 +207,7 @@ test.describe(`${brand.name} end-to-end journeys`, () => {
   test(`EMB_E2E_E2E_004 - 2 singles survive a reload and a new tab > CHECKOUT at ${money(TWO_SINGLES)} @e2e`, async ({
     page,
   }) => {
+    await skipIfSoldOut(page, AMAROUGE.handle, URBAN_OUD.handle);
     const app = createPages(page);
     const names = [
       await app.product.addProduct(AMAROUGE.handle),
@@ -260,6 +281,7 @@ test.describe(`${brand.name} end-to-end journeys`, () => {
   test(`EMB_E2E_E2E_008 - footer FAQs > Shipping Info > menu Shop All > add 2 singles > CHECKOUT at ${money(TWO_SINGLES)} @e2e`, async ({
     page,
   }) => {
+    await skipIfSoldOut(page, AMAROUGE.handle, URBAN_OUD.handle);
     const app = createPages(page);
     const shopAll = menuLink('Shop All');
     await app.home.open();
@@ -283,6 +305,7 @@ test.describe(`${brand.name} end-to-end journeys`, () => {
   test(`EMB_E2E_E2E_009 - ${AMAROUGE.name} + a recommended single > CHECKOUT at ${money(TWO_SINGLES)} @e2e`, async ({
     page,
   }) => {
+    await skipIfSoldOut(page, AMAROUGE.handle);
     const app = createPages(page);
     const names = [await app.product.addProduct(AMAROUGE.handle)];
     await app.cartDrawer.close();
@@ -319,6 +342,7 @@ test.describe(`${brand.name} end-to-end journeys`, () => {
   test(`EMB_E2E_E2E_010 - ${AMAROUGE.name} reviews: rating > Highest Rating > page 2 > scroll up > ADD TO CART @e2e`, async ({
     page,
   }) => {
+    await skipIfSoldOut(page, AMAROUGE.handle);
     const app = createPages(page);
     await app.product.open(AMAROUGE.handle);
 
@@ -366,6 +390,7 @@ test.describe(`${brand.name} end-to-end journeys`, () => {
   test(`EMB_E2E_E2E_011 - 404 > Shop all fragrances > add 2 singles > CHECKOUT at ${money(TWO_SINGLES)} @e2e`, async ({
     page,
   }) => {
+    await skipIfSoldOut(page, AMAROUGE.handle, URBAN_OUD.handle);
     const app = createPages(page);
     const notFound = brand.data.notFound;
 
@@ -392,6 +417,7 @@ test.describe(`${brand.name} end-to-end journeys`, () => {
     page,
     isMobile,
   }) => {
+    await skipIfSoldOut(page, AMAROUGE.handle);
     const app = createPages(page);
     const items = [{ kind: 'single' as const, quantity: 2 }];
     const names: string[] = [];

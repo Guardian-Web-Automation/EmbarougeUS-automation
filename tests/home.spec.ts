@@ -18,7 +18,7 @@
  */
 import { APIRequestContext, Locator, Page } from '@playwright/test';
 import { brand } from '../src/brand.config';
-import { expect, test } from '../src/fixtures';
+import { expect, skipAsSoldOut, test } from '../src/fixtures';
 import {
   App,
   ProductCard,
@@ -127,19 +127,25 @@ async function firstAddableSingle(
   scope: Locator,
   except: string[] = [],
 ): Promise<ProductCard> {
+  const soldOut: string[] = [];
+
   for (const card of await app.collection.cardsIn(scope)) {
     const handle = await card.handleText();
 
-    if (
-      SINGLES.has(handle) &&
-      !except.includes(handle) &&
-      !(await card.isSoldOut())
-    ) {
-      return card;
+    if (SINGLES.has(handle) && !except.includes(handle)) {
+      if (!(await card.isSoldOut())) {
+        return card;
+      }
+
+      soldOut.push(handle);
     }
   }
 
-  throw new Error('No single perfume is in stock');
+  if (soldOut.length) {
+    skipAsSoldOut(soldOut.join(', '));
+  }
+
+  throw new Error('No single perfume is offered');
 }
 
 /**
@@ -686,6 +692,10 @@ test.describe(`${brand.name} home page`, () => {
         // A sold-out product cannot reach the cart; its PDP and PLP
         // names are still checked.
         if (await app.product.addToCartButton.isDisabled()) {
+          test.info().annotations.push({
+            type: 'out-of-stock',
+            description: `${name} – cart line not checked`,
+          });
           return;
         }
 

@@ -206,6 +206,44 @@ export class ProductDetailPage extends BasePage {
     });
   }
 
+  /**
+   * `handle`'s price, and whether it shows a compare-at price, as its
+   * product page is served: read from the HTML without opening the page,
+   * so every product can be checked without a page load each.
+   */
+  async servedPrice(
+    handle: string,
+  ): Promise<{ price: number; compareAt: boolean }> {
+    const response = await this.page.request.get(`/products/${handle}`);
+    expect(response.status(), `/products/${handle}`).toBe(200);
+
+    const served = await this.page.evaluate(
+      ({ html, root, price, comparePrice }) => {
+        const main = new DOMParser()
+          .parseFromString(html, 'text/html')
+          .querySelector(root);
+        const shown = main?.querySelector(price)?.cloneNode(true) as
+          Element | undefined;
+        shown
+          ?.querySelectorAll('[aria-hidden="true"]')
+          .forEach((hidden) => hidden.remove());
+
+        return {
+          price: shown?.textContent ?? '',
+          compareAt: !!main?.querySelector(comparePrice),
+        };
+      },
+      {
+        html: await response.text(),
+        root: sel.root,
+        price: sel.price,
+        comparePrice: sel.comparePrice,
+      },
+    );
+
+    return { price: parsePrice(served.price), compareAt: served.compareAt };
+  }
+
   /** A sold-out product keeps its button, disabled and labelled SOLD OUT. */
   async isSoldOut(): Promise<boolean> {
     return (

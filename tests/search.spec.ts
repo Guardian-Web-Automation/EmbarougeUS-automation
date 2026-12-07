@@ -16,7 +16,7 @@
  */
 import { Locator } from '@playwright/test';
 import { brand } from '../src/brand.config';
-import { expect, test } from '../src/fixtures';
+import { expect, skipIfSoldOut, test } from '../src/fixtures';
 import { App, createPages, escapeRegExp } from '../src/pages';
 import {
   MULTI_BUY,
@@ -339,6 +339,7 @@ test.describe(`${brand.name} search`, () => {
   test('EMB_SRCH_E2E_041 - search > add Monark and Kama Noir > checkout @e2e', async ({
     page,
   }) => {
+    await skipIfSoldOut(page, 'monark', 'kama-noir');
     const app = createPages(page);
     const total = expectedTotal([{ kind: 'single', quantity: 2 }]);
     const products = [

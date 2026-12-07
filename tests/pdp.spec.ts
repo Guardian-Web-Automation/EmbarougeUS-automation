@@ -19,7 +19,7 @@
  */
 import { Locator } from '@playwright/test';
 import { brand } from '../src/brand.config';
-import { expect, test } from '../src/fixtures';
+import { expect, skipIfSoldOut, test } from '../src/fixtures';
 import {
   App,
   createPages,
@@ -282,6 +282,7 @@ test.describe(`${brand.name} product detail page`, () => {
   test('EMB_PDP_POS_014 - ADD TO CART label shows price × quantity @sanity', async ({
     page,
   }) => {
+    await skipIfSoldOut(page, product.handle);
     const app = createPages(page);
     const quantity = 3;
     await app.product.open();
@@ -300,6 +301,7 @@ test.describe(`${brand.name} product detail page`, () => {
   test('EMB_PDP_POS_015 - ADD TO CART adds the quantity and opens the drawer @smoke', async ({
     page,
   }) => {
+    await skipIfSoldOut(page, product.handle);
     const app = createPages(page);
     const quantity = 2;
     await app.product.open();
@@ -330,6 +332,7 @@ test.describe(`${brand.name} product detail page`, () => {
   test('EMB_PDP_POS_017 - floating bag button adds the product @sanity @mobile-only', async ({
     page,
   }) => {
+    await skipIfSoldOut(page, product.handle);
     const app = createPages(page);
     await app.product.open();
 
@@ -366,12 +369,21 @@ test.describe(`${brand.name} product detail page`, () => {
     expect(await app.product.comboSavingPercent()).toBe(
       Math.round(((separately - COMBO) / separately) * 100),
     );
-    await expect(app.product.comboAddButton).toHaveText(combo.addLabel);
+
+    if (await app.product.comboAddButton.isDisabled()) {
+      test.info().annotations.push({
+        type: 'out-of-stock',
+        description: `${combo.name} – "${combo.addLabel}" label not checked`,
+      });
+    } else {
+      await expect(app.product.comboAddButton).toHaveText(combo.addLabel);
+    }
   });
 
   test('EMB_PDP_POS_021 - Add Combo adds the combo line @smoke', async ({
     page,
   }) => {
+    await skipIfSoldOut(page, 'combo');
     const app = createPages(page);
     await app.product.open();
 
@@ -542,6 +554,7 @@ test.describe(`${brand.name} product detail page`, () => {
   test('EMB_PDP_E2E_038 - PDP > qty 2 > cart > checkout @e2e', async ({
     page,
   }) => {
+    await skipIfSoldOut(page, product.handle);
     const app = createPages(page);
     const quantity = 2;
     const total = expectedTotal([{ kind: 'single', quantity }]);
@@ -571,6 +584,7 @@ test.describe(`${brand.name} product detail page`, () => {
   });
 
   test('EMB_PDP_E2E_039 - Add Combo > checkout @e2e', async ({ page }) => {
+    await skipIfSoldOut(page, 'combo');
     const app = createPages(page);
     const total = expectedTotal([{ kind: 'combo', quantity: 1 }]);
     await app.product.open();

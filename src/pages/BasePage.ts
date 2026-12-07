@@ -199,12 +199,22 @@ export class BasePage {
    * plain navigation (ADD follows a bare href to /cart), so wait for the
    * storefront to say it is ready. Not `load`: one hung third-party
    * resource holds that open while the page is usable.
+   *
+   * The router is published before React has hydrated the page, and a
+   * tap on a link not hydrated yet is lost: the URL never changes. So the
+   * wait also holds until every router link carries React's props.
    */
   async waitForReady(): Promise<void> {
     await this.page
-      .waitForFunction((flag) => flag in window, brand.readySignal, {
-        timeout: 15_000,
-      })
+      .waitForFunction(
+        (flag) =>
+          flag in window &&
+          [...document.querySelectorAll('a[data-discover]')].every((link) =>
+            Object.keys(link).some((key) => key.startsWith('__reactProps$')),
+          ),
+        brand.readySignal,
+        { timeout: 15_000 },
+      )
       .catch(() => undefined);
   }
 

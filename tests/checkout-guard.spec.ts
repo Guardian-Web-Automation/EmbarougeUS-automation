@@ -10,7 +10,7 @@
  *   npx playwright test tests/checkout-guard.spec.ts --project=desktop-chrome
  */
 import { brand } from '../src/brand.config';
-import { expect, test } from '../src/fixtures';
+import { expect, skipIfSoldOut, test } from '../src/fixtures';
 import { createPages } from '../src/pages';
 
 test.describe(`${brand.name} checkout guard`, () => {
@@ -18,6 +18,7 @@ test.describe(`${brand.name} checkout guard`, () => {
     page,
     checkoutGuard,
   }) => {
+    await skipIfSoldOut(page, brand.data.pdp.product.handle);
     const app = createPages(page);
 
     await test.step('Add a product and open the checkout (GET passes)', async () => {

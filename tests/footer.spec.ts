@@ -9,7 +9,7 @@
  *   npx playwright test tests/footer.spec.ts --project=desktop-chrome
  */
 import { brand } from '../src/brand.config';
-import { expect, test } from '../src/fixtures';
+import { expect, skipIfSoldOut, test } from '../src/fixtures';
 import { App, createPages } from '../src/pages';
 
 const footer = brand.data.footer;
@@ -239,6 +239,7 @@ test.describe(`${brand.name} footer`, () => {
   test('EMB_FTR_E2E_020 - with Amarouge in the cart, every footer page opens and the cart keeps it @e2e', async ({
     page,
   }) => {
+    await skipIfSoldOut(page, brand.data.pdp.product.handle);
     const app = createPages(page);
     const name = await app.product.addProduct(brand.data.pdp.product.handle);
     await app.cartDrawer.close();

@@ -18,7 +18,7 @@
  *   npx playwright test tests/byob.spec.ts
  */
 import { brand } from '../src/brand.config';
-import { expect, knownIssue, test } from '../src/fixtures';
+import { expect, knownIssue, skipIfSoldOut, test } from '../src/fixtures';
 import { App, createPages, escapeRegExp } from '../src/pages';
 import { BOX2, BOX3, SHOW_COMPARE_AT, UNIT_PRICE } from '../utils/pricing';
 
@@ -74,6 +74,7 @@ test.describe(`${brand.name} build your own box`, () => {
   test('EMB_BYOB_POS_001 - loads with title, sections, cards and the sticky bar @smoke', async ({
     page,
   }) => {
+    await skipIfSoldOut(page, ...PICKS);
     const app = createPages(page);
     await app.buildYourBox.open();
 
@@ -163,6 +164,7 @@ test.describe(`${brand.name} build your own box`, () => {
   test('EMB_BYOB_POS_003 - picking one ticks the card and still asks for 2 or 3 @sanity', async ({
     page,
   }) => {
+    await skipIfSoldOut(page, FIRST);
     const app = createPages(page);
     await app.buildYourBox.open();
 
@@ -191,6 +193,7 @@ test.describe(`${brand.name} build your own box`, () => {
   test(`EMB_BYOB_POS_004 - picking two unlocks the box at ${money(BOX2)} @smoke`, async ({
     page,
   }) => {
+    await skipIfSoldOut(page, FIRST, SECOND);
     const app = createPages(page);
     const saving = 2 * UNIT_PRICE - BOX2;
     await app.buildYourBox.buildBox([FIRST, SECOND]);
@@ -211,6 +214,7 @@ test.describe(`${brand.name} build your own box`, () => {
     page,
     isMobile,
   }) => {
+    await skipIfSoldOut(page, FIRST, SECOND, THIRD);
     const app = createPages(page);
     const saving = 3 * UNIT_PRICE - BOX3;
     await app.buildYourBox.buildBox([FIRST, SECOND, THIRD]);
@@ -239,6 +243,7 @@ test.describe(`${brand.name} build your own box`, () => {
   test('EMB_BYOB_BND_006 - a fourth perfume cannot be added @sanity', async ({
     page,
   }) => {
+    await skipIfSoldOut(page, ...PICKS);
     const app = createPages(page);
     await app.buildYourBox.buildBox([FIRST, SECOND, THIRD]);
 
@@ -266,6 +271,7 @@ test.describe(`${brand.name} build your own box`, () => {
   test(`EMB_BYOB_POS_009 - − takes one out and reprices the box to ${money(BOX2)} @sanity`, async ({
     page,
   }) => {
+    await skipIfSoldOut(page, FIRST, SECOND, THIRD);
     const app = createPages(page);
     await app.buildYourBox.buildBox([FIRST, SECOND, THIRD]);
 
@@ -286,6 +292,7 @@ test.describe(`${brand.name} build your own box`, () => {
   test('EMB_BYOB_POS_010 - "View your box" lists the bottles, the box offer and CHECKOUT @sanity', async ({
     page,
   }) => {
+    await skipIfSoldOut(page, FIRST, SECOND, THIRD);
     const app = createPages(page);
     const rows = box.panelRows;
     await app.buildYourBox.buildBox([FIRST, SECOND, THIRD]);
@@ -328,6 +335,7 @@ test.describe(`${brand.name} build your own box`, () => {
   test(`EMB_BYOB_POS_013 - two picks are one "${box.cartLine(2)}" cart line at ${money(BOX2)} @smoke`, async ({
     page,
   }) => {
+    await skipIfSoldOut(page, FIRST, SECOND);
     const app = createPages(page);
     const line = box.cartLine(2);
     await app.buildYourBox.buildBox([FIRST, SECOND]);
@@ -362,6 +370,7 @@ test.describe(`${brand.name} build your own box`, () => {
   test(`EMB_BYOB_POS_019 - CHECKOUT takes "${box.cartLine(3)}" to Shopify at ${money(BOX3)} @e2e`, async ({
     page,
   }) => {
+    await skipIfSoldOut(page, FIRST, SECOND, THIRD);
     const app = createPages(page);
     await app.buildYourBox.buildBox([FIRST, SECOND, THIRD]);
 
@@ -385,6 +394,7 @@ test.describe(`${brand.name} build your own box`, () => {
   test(`EMB_BYOB_E2E_023 - Menu > BYOB > pick 3 > View box > CHECKOUT at ${money(BOX3)} @e2e`, async ({
     page,
   }) => {
+    await skipIfSoldOut(page, FIRST, SECOND, THIRD);
     const app = createPages(page);
     const byob = brand.data.menu.links.find((link) => link.label === 'BYOB');
 
@@ -414,6 +424,7 @@ test.describe(`${brand.name} build your own box`, () => {
   test(`EMB_BYOB_E2E_024 - change of mind: swap a bottle in "Your box", then CHECKOUT at ${money(BOX3)} @e2e`, async ({
     page,
   }) => {
+    await skipIfSoldOut(page, ...PICKS);
     const app = createPages(page);
     await app.buildYourBox.buildBox([FIRST, SECOND, THIRD]);
 

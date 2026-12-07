@@ -16,7 +16,7 @@
  *   npx playwright test tests/cart.spec.ts
  */
 import { brand } from '../src/brand.config';
-import { expect, test } from '../src/fixtures';
+import { expect, skipAsSoldOut, skipIfSoldOut, test } from '../src/fixtures';
 import { App, createPages } from '../src/pages';
 import {
   BOX3,
@@ -63,7 +63,10 @@ async function expectReward(app: App, singlesIn: number): Promise<void> {
   );
 }
 
-/** The first recommended single the drawer lets you add. */
+/**
+ * The first recommended single the drawer lets you add. Skips the test when
+ * every one offered is sold out.
+ */
 async function recommendedSingle(app: App, prefer?: string): Promise<string> {
   const offered = (await app.cartDrawer.suggestions()).filter(
     (item) =>
@@ -81,6 +84,10 @@ async function recommendedSingle(app: App, prefer?: string): Promise<string> {
     ) {
       return item.name;
     }
+  }
+
+  if (offered.length) {
+    skipAsSoldOut(offered.map((item) => item.name).join(', '));
   }
 
   throw new Error('No single perfume is recommended');
@@ -172,6 +179,7 @@ test.describe(`${brand.name} cart drawer`, () => {
   test(`EMB_CART_POS_005 - a single line shows image, name, variant, ${money(UNIT_PRICE)} and controls @smoke`, async ({
     page,
   }) => {
+    await skipIfSoldOut(page, AMAROUGE);
     const app = createPages(page);
     const name = await app.product.addProduct(AMAROUGE);
     const line = app.cartDrawer.lineFor(name);
@@ -194,6 +202,7 @@ test.describe(`${brand.name} cart drawer`, () => {
   test(`EMB_CART_POS_007 - a combo line lists its contents at ${money(COMBO)} and links nowhere @sanity`, async ({
     page,
   }) => {
+    await skipIfSoldOut(page, 'combo');
     const app = createPages(page);
     await app.product.open();
     await app.product.addCombo();
@@ -220,8 +229,9 @@ test.describe(`${brand.name} cart drawer`, () => {
   test(`EMB_CART_POS_008 - a "${box.cartLine(3)}" line lists its bottles at ${money(BOX3)} and links nowhere @sanity`, async ({
     page,
   }) => {
-    const app = createPages(page);
     const names = ['Amarouge', 'Urban Oud', '22° North'];
+    await skipIfSoldOut(page, ...names);
+    const app = createPages(page);
     const name = box.cartLine(3);
     await app.buildYourBox.buildBox(names);
     await app.header.openCart();
@@ -247,6 +257,7 @@ test.describe(`${brand.name} cart drawer`, () => {
   test(`EMB_CART_POS_010 - + raises the quantity to 2 and unlocks 15% off: ${money(singles(2))} @smoke`, async ({
     page,
   }) => {
+    await skipIfSoldOut(page, AMAROUGE);
     const app = createPages(page);
     const name = await app.product.addProduct(AMAROUGE);
 
@@ -271,6 +282,7 @@ test.describe(`${brand.name} cart drawer`, () => {
   test(`EMB_CART_POS_011 - − lowers the quantity to 1 and locks 15% off again @sanity`, async ({
     page,
   }) => {
+    await skipIfSoldOut(page, AMAROUGE);
     const app = createPages(page);
     const name = await app.product.addProduct(AMAROUGE, 2);
     await expectTotal(app, singles(2));
@@ -289,6 +301,7 @@ test.describe(`${brand.name} cart drawer`, () => {
   test('EMB_CART_POS_016 - X removes the line and updates totals and badge @sanity', async ({
     page,
   }) => {
+    await skipIfSoldOut(page, AMAROUGE, URBAN_OUD);
     const app = createPages(page);
     const kept = await app.product.addProduct(AMAROUGE);
     const removed = await app.product.addProduct(URBAN_OUD);
@@ -309,6 +322,7 @@ test.describe(`${brand.name} cart drawer`, () => {
   test('EMB_CART_POS_018 - every "Recommended for you" card has a name and price and can be added @sanity', async ({
     page,
   }) => {
+    await skipIfSoldOut(page, AMAROUGE);
     const app = createPages(page);
     await app.product.addProduct(AMAROUGE);
 
@@ -329,6 +343,7 @@ test.describe(`${brand.name} cart drawer`, () => {
   test(`EMB_CART_POS_019 - "Add to bag" on a recommendation (${UPSELL}, else the first in-stock single) adds it and refreshes the list @sanity`, async ({
     page,
   }) => {
+    await skipIfSoldOut(page, AMAROUGE);
     const app = createPages(page);
     await app.product.addProduct(AMAROUGE);
     const pick = await recommendedSingle(app, UPSELL);
@@ -357,6 +372,7 @@ test.describe(`${brand.name} cart drawer`, () => {
   test('EMB_CART_POS_023 - Subtotal − Discounts = Est. Total @sanity', async ({
     page,
   }) => {
+    await skipIfSoldOut(page, AMAROUGE, URBAN_OUD);
     const app = createPages(page);
     await app.product.addProduct(AMAROUGE, 2);
     await app.product.addProduct(URBAN_OUD);
@@ -377,6 +393,7 @@ test.describe(`${brand.name} cart drawer`, () => {
   test('EMB_CART_POS_026 - the cart survives a reload @sanity', async ({
     page,
   }) => {
+    await skipIfSoldOut(page, AMAROUGE, URBAN_OUD);
     const app = createPages(page);
     await app.product.addProduct(AMAROUGE);
     await app.product.addProduct(URBAN_OUD);
@@ -399,6 +416,7 @@ test.describe(`${brand.name} cart drawer`, () => {
   test('EMB_CART_E2E_034 - add 3, +1, −1, remove one, then CHECKOUT @e2e', async ({
     page,
   }) => {
+    await skipIfSoldOut(page, AMAROUGE, URBAN_OUD, NORTH);
     const app = createPages(page);
     const added: string[] = [];
 
@@ -434,6 +452,7 @@ test.describe(`${brand.name} cart drawer`, () => {
   test(`EMB_CART_E2E_035 - empty cart > SHOP ALL FRAGRANCES > add 2 singles > CHECKOUT at ${money(singles(2))} @e2e`, async ({
     page,
   }) => {
+    await skipIfSoldOut(page, 'Amarouge', 'Urban Oud');
     const app = createPages(page);
     await app.home.open();
     await app.header.openCart();
@@ -470,6 +489,7 @@ test.describe(`${brand.name} cart drawer`, () => {
   test(`EMB_CART_E2E_036 - add a recommended single > 15% unlocked > CHECKOUT at ${money(singles(2))} @e2e`, async ({
     page,
   }) => {
+    await skipIfSoldOut(page, AMAROUGE);
     const app = createPages(page);
     await app.product.addProduct(AMAROUGE);
 
@@ -487,6 +507,7 @@ test.describe(`${brand.name} cart drawer`, () => {
   test('EMB_CART_POS_037 - the 15% bar tracks 0, 1 and 2 singles @smoke', async ({
     page,
   }) => {
+    await skipIfSoldOut(page, AMAROUGE, URBAN_OUD);
     const app = createPages(page);
 
     await test.step(`Empty: "${cart.rewardLocked(2)}", 0/2`, async () => {
@@ -509,6 +530,7 @@ test.describe(`${brand.name} cart drawer`, () => {
   test('EMB_CART_POS_038 - only 15% off is mentioned: no "10%" in the cart, PDP, home or checkout @sanity', async ({
     page,
   }) => {
+    await skipIfSoldOut(page, AMAROUGE);
     const app = createPages(page);
     const body = page.locator('body');
 

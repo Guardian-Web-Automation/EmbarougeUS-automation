@@ -12,7 +12,7 @@
  *   npx playwright test tests/checkout.spec.ts
  */
 import { brand } from '../src/brand.config';
-import { expect, test } from '../src/fixtures';
+import { expect, skipIfSoldOut, test } from '../src/fixtures';
 import { App, createPages, escapeRegExp } from '../src/pages';
 import {
   BOX2,
@@ -94,6 +94,7 @@ test.describe(`${brand.name} checkout`, () => {
   test(`EMB_CHK_POS_001 - Amarouge ×1 > CHECKOUT opens Shopify checkout at ${money(UNIT_PRICE)} @smoke`, async ({
     page,
   }) => {
+    await skipIfSoldOut(page, AMAROUGE);
     const app = createPages(page);
     await app.product.addProduct(AMAROUGE);
     await expectTotal(app, UNIT_PRICE);
@@ -112,6 +113,7 @@ test.describe(`${brand.name} checkout`, () => {
   test(`EMB_CHK_POS_002 - Amarouge ×2: Est. Total and the CHECKOUT button both read ${money(singles(2))} @smoke`, async ({
     page,
   }) => {
+    await skipIfSoldOut(page, AMAROUGE);
     const app = createPages(page);
     await app.product.addProduct(AMAROUGE, 2);
 
@@ -125,6 +127,7 @@ test.describe(`${brand.name} checkout`, () => {
   test(`EMB_CHK_POS_003 - CHECKOUT on the BYOB bar takes "${box.cartLine(3)}" to Shopify at ${money(BOX3)} @e2e`, async ({
     page,
   }) => {
+    await skipIfSoldOut(page, ...BOX);
     const app = createPages(page);
     await app.buildYourBox.buildBox(BOX);
 
@@ -149,8 +152,9 @@ test.describe(`${brand.name} checkout`, () => {
   test(`EMB_CHK_POS_005 - the order summary lists every cart line with its quantity, name and price @sanity @mobile-only`, async ({
     page,
   }) => {
-    const app = createPages(page);
     const picks = ['Amarouge', 'Urban Oud', 'Arabian Noir'];
+    await skipIfSoldOut(page, '22-north', 'combo', ...picks);
+    const app = createPages(page);
 
     await test.step(`22° North ×2, ${combo.name}, ${box.cartLine(3)}`, async () => {
       await app.product.addProduct('22-north', 2);
@@ -209,6 +213,7 @@ test.describe(`${brand.name} checkout`, () => {
   test(`EMB_CHK_POS_006 - Amarouge ×2 > checkout: "${MULTI_BUY.label}" and ${money(singles(2))} @smoke`, async ({
     page,
   }) => {
+    await skipIfSoldOut(page, AMAROUGE);
     const app = createPages(page);
     await app.product.addProduct(AMAROUGE, 2);
     await expectTotal(app, singles(2));
@@ -221,6 +226,7 @@ test.describe(`${brand.name} checkout`, () => {
   test(`EMB_CHK_POS_008 - checkout prices in USD and Country/Region defaults to ${COUNTRY.name} @sanity`, async ({
     page,
   }) => {
+    await skipIfSoldOut(page, AMAROUGE);
     const app = createPages(page);
     await app.product.addProduct(AMAROUGE);
     await checkout(app);
@@ -243,6 +249,7 @@ test.describe(`${brand.name} checkout`, () => {
   test(`EMB_CHK_E2E_020 - Home > Bestseller > qty 2 > ADD TO CART > CHECKOUT at ${money(singles(2))} @e2e`, async ({
     page,
   }) => {
+    await skipIfSoldOut(page, AMAROUGE);
     await bestsellerToCheckout(createPages(page));
   });
 
@@ -252,6 +259,7 @@ test.describe(`${brand.name} checkout`, () => {
     test(`EMB_CHK_E2E_020 - iPhone SE ${IPHONE_SE.width}×${IPHONE_SE.height}: Home > Bestseller > qty 2 > ADD TO CART > CHECKOUT at ${money(singles(2))} @e2e @mobile-only`, async ({
       page,
     }) => {
+      await skipIfSoldOut(page, AMAROUGE);
       await bestsellerToCheckout(createPages(page));
     });
   });
@@ -259,6 +267,13 @@ test.describe(`${brand.name} checkout`, () => {
   test(`EMB_CHK_E2E_021 - 2 singles + Add Combo on Amarouge + box of 2 > CHECKOUT at ${money(MIXED)} @e2e`, async ({
     page,
   }) => {
+    await skipIfSoldOut(
+      page,
+      AMAROUGE,
+      'urban-oud',
+      'combo',
+      ...BOX.slice(0, 2),
+    );
     const app = createPages(page);
 
     await test.step('Amarouge and Urban Oud', async () => {

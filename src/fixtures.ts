@@ -11,7 +11,7 @@
  * Tests that check for errors take `consoleErrors`: the page errors and
  * console errors the test raised, minus the noise accepted as not a bug.
  */
-import { test as base, expect } from '@playwright/test';
+import { test as base, expect, Page } from '@playwright/test';
 import { brand } from './brand.config';
 import { createPages } from './pages';
 
@@ -159,4 +159,108 @@ export function knownIssue(description: string, bug = 'TBD'): void {
     type: 'known-issue',
     description: `${description} – bug: ${bug}`,
   });
+}
+
+type Stock = { name: string; soldOut: boolean };
+
+/** Each worker reads a product's stock once. */
+const stock = new Map<string, Promise<Stock | undefined>>();
+
+/** `"22° North"` -> `22-north`; a handle stays as it is. */
+const handleOf = (product: string) =>
+  product
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+
+/**
+ * Whether `item` (a product handle or name, or 'combo' for the PDP's
+ * pairing) is sold out: its product page is fetched, not opened, and the
+ * server-rendered ADD TO CART or Add Combo button read for `disabled`.
+ * Undefined when the page or button cannot be read, so the test runs and
+ * reports it.
+ */
+function stockOf(page: Page, item: string): Promise<Stock | undefined> {
+  const pdp = brand.data.pdp;
+  const sel = brand.selectors.pdp;
+  const isCombo = item === 'combo';
+  const handle = isCombo ? pdp.product.handle : handleOf(item);
+  const key = isCombo ? item : handle;
+
+  if (!stock.has(key)) {
+    stock.set(
+      key,
+      (async () => {
+        const response = await page.request.get(`/products/${handle}`, {
+          timeout: 5_000,
+        });
+
+        if (!response.ok()) {
+          return undefined;
+        }
+
+        return page.evaluate(
+          ({ html, button, title, fallback }) => {
+            const doc = new DOMParser().parseFromString(html, 'text/html');
+            const control = doc.querySelector(button);
+
+            return control
+              ? {
+                  name:
+                    fallback ||
+                    doc.querySelector(title)?.textContent?.trim() ||
+                    '',
+                  soldOut: control.hasAttribute('disabled'),
+                }
+              : undefined;
+          },
+          {
+            html: await response.text(),
+            button: isCombo
+              ? `${sel.comboAdd}[aria-label="Add ${pdp.combo.name} to cart"]`
+              : `${sel.root} ${sel.addToCart}`,
+            title: `${sel.root} ${sel.title}`,
+            fallback: isCombo ? pdp.combo.name : '',
+          },
+        );
+      })().catch(() => {
+        stock.delete(key);
+        return undefined;
+      }),
+    );
+  }
+
+  return stock.get(key)!;
+}
+
+/** Whether `item` (a product handle or name, or 'combo') is sold out. */
+export async function isSoldOut(page: Page, item: string): Promise<boolean> {
+  return (await stockOf(page, item))?.soldOut ?? false;
+}
+
+/**
+ * Skips the running test, with an `out-of-stock` note, while any of `items`
+ * (product handles or names, or 'combo') is sold out on the live store.
+ * Called first in a test, so nothing half-runs; once restocked the test
+ * runs again.
+ */
+export async function skipIfSoldOut(
+  page: Page,
+  ...items: string[]
+): Promise<void> {
+  const results = await Promise.all(items.map((item) => stockOf(page, item)));
+
+  for (const [index, result] of results.entries()) {
+    if (result?.soldOut) {
+      skipAsSoldOut(result.name || items[index]);
+    }
+  }
+}
+
+/** Skips the running test because `product` is sold out on live. */
+export function skipAsSoldOut(product: string): void {
+  test.info().annotations.push({ type: 'out-of-stock', description: product });
+  test.skip(true, `${product} is sold out on live – skipped until restocked`);
 }
