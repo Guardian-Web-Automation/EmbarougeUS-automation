@@ -13,9 +13,9 @@
  *   npx playwright test tests/menu.spec.ts --project=desktop-chrome
  */
 import { brand } from '../src/brand.config';
-import { expect, knownIssue, test } from '../src/fixtures';
+import { expect, knownIssue, singlePrice, test } from '../src/fixtures';
 import { createPages, escapeRegExp } from '../src/pages';
-import { TOLERANCE, UNIT_PRICE, expectedTotal } from '../utils/pricing';
+import { TOLERANCE, singlesTotal } from '../utils/pricing';
 
 const menu = brand.data.menu;
 const cart = brand.data.cart;
@@ -248,8 +248,8 @@ test.describe(`${brand.name} header and menu`, () => {
     page,
   }) => {
     const app = createPages(page);
-    const total = expectedTotal([{ kind: 'single', quantity: 2 }]);
     const added: string[] = [];
+    const prices: { price: number }[] = [];
 
     await app.home.open();
 
@@ -258,17 +258,25 @@ test.describe(`${brand.name} header and menu`, () => {
 
       await test.step(`Menu > ${label} > add a product`, async () => {
         await app.header.navigateTo(entry.label, entry.path);
+        await expect(app.collection.tabTo(entry.path)).toHaveAttribute(
+          'aria-current',
+          'page',
+        );
         await expect(app.collection.productCards.first()).toBeVisible();
         const card = await app.collection.firstAddableCard(
           page.locator('main'),
         );
         added.push(await card.nameText());
-        expect(await card.priceValue()).toBe(UNIT_PRICE);
+        const price = await singlePrice(page, await card.handleText());
+        expect(await card.priceValue()).toBe(price);
+        prices.push({ price });
         await card.addToCart();
         await app.cartDrawer.waitUntilOpen();
         await app.cartDrawer.close();
       });
     }
+
+    const total = singlesTotal(...prices);
 
     await test.step(`Open the cart: two items, 15% off, total ${total}`, async () => {
       await app.header.openCart();
@@ -278,7 +286,12 @@ test.describe(`${brand.name} header and menu`, () => {
       const subtotal = await app.cartDrawer.summaryValue(
         cart.summaryRows.subtotal,
       );
-      expect(near(subtotal, 2 * UNIT_PRICE)).toBe(true);
+      expect(
+        near(
+          subtotal,
+          prices.reduce((sum, { price }) => sum + price, 0),
+        ),
+      ).toBe(true);
       expect(
         near(
           await app.cartDrawer.summaryValue(cart.summaryRows.discounts),

@@ -128,7 +128,11 @@ export class CollectionPage extends ProductListPage {
     return result;
   }
 
-  /** The checkbox for an option, e.g. "Light", in whichever group holds it. */
+  /**
+   * The checkbox for an option, e.g. "Light", in whichever group holds it.
+   * Found by its name, "Light 4", not its place: ticking an option
+   * re-renders the panel with fewer options.
+   */
   async filterCheckbox(label: string): Promise<Locator> {
     const options = this.filterPanel.locator(sel.filterOption);
 
@@ -140,7 +144,11 @@ export class CollectionPage extends ProductListPage {
           await this.text(option.locator(sel.filterOptionLabel))
         ).toLowerCase() === label.toLowerCase()
       ) {
-        return option.locator('input');
+        return this.filterPanel
+          .getByRole('checkbox', {
+            name: new RegExp(`^${escapeRegExp(label)} \\d+$`, 'i'),
+          })
+          .first();
       }
     }
 

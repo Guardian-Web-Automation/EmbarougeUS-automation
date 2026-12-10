@@ -17,9 +17,9 @@
  *
  *   npx playwright test tests/pdp.spec.ts --project=desktop-chrome
  */
-import { Locator } from '@playwright/test';
+import { Locator, Page } from '@playwright/test';
 import { brand } from '../src/brand.config';
-import { expect, skipIfSoldOut, test } from '../src/fixtures';
+import { expect, singlePrice, skipIfSoldOut, test } from '../src/fixtures';
 import {
   App,
   createPages,
@@ -89,6 +89,7 @@ async function expectRating(
 /** One row of the content table: "✓", "missing" or what it shows instead. */
 async function contentRow(
   app: App,
+  page: Page,
   handle: string,
 ): Promise<{ name: string; cells: Record<string, string> }> {
   const { product: pdpPage } = app;
@@ -110,7 +111,8 @@ async function contentRow(
   check(
     'price',
     price,
-    price !== null && (await pdpPage.currentPrice()) === UNIT_PRICE,
+    price !== null &&
+      (await pdpPage.currentPrice()) === (await singlePrice(page, handle)),
   );
 
   // Held to SHOW_COMPARE_AT: shown when it is set, absent when it is not.
@@ -175,7 +177,9 @@ test.describe(`${brand.name} product detail page`, () => {
         ).toBe(200);
         await expect(app.product.galleryImages.first()).toBeVisible();
         await expect(app.product.title).not.toHaveText('');
-        expect(await app.product.currentPrice()).toBe(UNIT_PRICE);
+        expect(await app.product.currentPrice()).toBe(
+          await singlePrice(page, handle),
+        );
         await expect(app.product.addToCartButton).toBeVisible();
 
         if (await app.product.isSoldOut()) {
@@ -358,7 +362,11 @@ test.describe(`${brand.name} product detail page`, () => {
       await app.product.combo.scrollIntoViewIfNeeded({ timeout: 2_000 });
     }).toPass();
 
-    const separately = UNIT_PRICE * combo.items.length;
+    let separately = 0;
+
+    for (const item of combo.items) {
+      separately += await singlePrice(page, item);
+    }
 
     expect(await app.product.comboItemNames()).toEqual(combo.items);
     expect(await app.product.comboPriceValue()).toBe(COMBO);
@@ -621,7 +629,7 @@ test.describe(`${brand.name} product detail page`, () => {
 
     for (const handle of pdp.handles) {
       await test.step(handle, async () => {
-        const { name, cells } = await contentRow(app, handle);
+        const { name, cells } = await contentRow(app, page, handle);
         rows.push(
           `| ${name || handle} | ${SECTIONS.map((section) => cells[section]).join(' | ')} |`,
         );

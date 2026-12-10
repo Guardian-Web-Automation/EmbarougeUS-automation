@@ -159,8 +159,12 @@ export type BrandConfig = {
       panelRows: { subtotal: string; offer: string; total: string };
       /** The single cart line a box becomes. */
       cartLine: (count: number) => string;
+      /** The products behind a box of two and of three, for their price. */
+      boxHandles: { box2: string; box3: string };
       /** How the cart line lists the bottles, e.g. "Amarouge 100ml + …". */
       contents: (names: string[]) => string;
+      /** Bottles whose variant is "Default Title": a box line prints no size for them. */
+      unsized: string[];
     };
     /** Cart drawer copy. */
     cart: {
@@ -410,6 +414,8 @@ export type Selectors = {
     /** A line item's cells: image with quantity badge, name, quantity, price. */
     cell: string;
     totalRowHeader: string;
+    /** The line items' total after their discounts, before shipping. */
+    subtotalRowHeader: string;
     /** A discount code applied to a line item, e.g. "BUY 2, GET 15% OFF (-$10.48)". */
     discount: string;
     /** Below 1000px Shopify folds the order summary behind this toggle. */
@@ -617,7 +623,9 @@ const embarougeUs: BrandConfig = {
         total: 'Box total',
       },
       cartLine: (count) => `BYOB Pack of ${count}`,
+      boxHandles: { box2: 'box-of-2', box3: 'box-of-3' },
       contents: (names) => names.map((name) => `${name} 100ml`).join(' + '),
+      unsized: ['Monark', 'Kama Noir', 'Oud Studio', 'Luxeria', 'AZURE DÓR'],
     },
     cart: {
       title: 'Cart',
@@ -735,7 +743,9 @@ const embarougeUs: BrandConfig = {
       readMore: 'a[href*="/blogs/"]',
       row: '.idam-no-scrollbar',
       summerSlide: '[data-summer-slide]',
-      summerImageLink: 'a:has(> picture)',
+      // Named "Shop <product>"; its picture is added only once lazy-loaded.
+      summerImageLink:
+        'a[aria-label^="Shop "][href*="/products/"], a:has(> picture)',
       summerName: 'a.font-playfair',
       summerPrice: 'span.font-gsf > span:first-child',
       summerComparePrice: 's',
@@ -857,9 +867,9 @@ const embarougeUs: BrandConfig = {
       rowHeader: '[role="rowheader"]',
       cell: '[role="cell"]',
       totalRowHeader: 'Total',
+      subtotalRowHeader: 'Subtotal',
       discount: 'p:has(> span[dir="auto"])',
-      summaryToggle:
-        'button[aria-controls][data-event-name="order_summary_show"]',
+      summaryToggle: 'button[aria-controls][data-event-name^="order_summary_"]',
       heading: 'h1',
       country: 'select[name="countryCode"]',
     },

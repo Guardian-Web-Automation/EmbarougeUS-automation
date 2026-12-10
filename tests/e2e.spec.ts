@@ -16,7 +16,10 @@ import { Locator } from '@playwright/test';
 import { brand } from '../src/brand.config';
 import {
   expect,
+  Single,
+  inStockSingles,
   isSoldOut,
+  singlePrice,
   skipAsSoldOut,
   skipIfSoldOut,
   test,
@@ -28,7 +31,13 @@ import {
   loadStatus,
   settledScrollY,
 } from '../src/pages';
-import { BOX2, MULTI_BUY, UNIT_PRICE, expectedTotal } from '../utils/pricing';
+import {
+  BOX2,
+  MULTI_BUY,
+  UNIT_PRICE,
+  expectedTotal,
+  singlesTotal,
+} from '../utils/pricing';
 
 const box = brand.data.buildYourBox;
 const cart = brand.data.cart;
@@ -44,7 +53,6 @@ const IN_STOCK = [
   'kama-noir',
 ];
 const HOME = new URL(brand.paths.home, brand.baseUrl).href;
-const TWO_SINGLES = expectedTotal([{ kind: 'single', quantity: 2 }]);
 
 const money = (value: number) => `${brand.currencySymbol}${value.toFixed(2)}`;
 const handleOf = (href: string) =>
@@ -90,11 +98,12 @@ async function openFooterPage(app: App, label: string): Promise<void> {
   expect(await app.info.bodyText()).not.toBe('');
 }
 
-/** Adds Amarouge and Urban Oud from the listing on screen. */
-async function addTwoFromListing(app: App): Promise<void> {
+/** Adds two singles, by name, from the listing on screen. */
+async function addTwoFromListing(app: App, singles: Single[]): Promise<void> {
   await expect(app.collection.productCards.first()).toBeVisible();
+  await app.collection.loadAllProducts();
 
-  for (const [index, name] of [AMAROUGE.name, URBAN_OUD.name].entries()) {
+  for (const [index, { name }] of singles.entries()) {
     await app.collection.cardByName(name).addToCart();
     await app.cartDrawer.waitUntilOpen();
     await expect(app.cartDrawer.lineFor(name)).toBeVisible();
@@ -105,7 +114,7 @@ async function addTwoFromListing(app: App): Promise<void> {
     }
   }
 
-  await expectTotal(app, TWO_SINGLES);
+  await expectTotal(app, singlesTotal(...singles));
 }
 
 /**
@@ -138,10 +147,14 @@ async function inStockSingle(links: Locator, except: string): Promise<Locator> {
 }
 
 test.describe(`${brand.name} end-to-end journeys`, () => {
-  test(`EMB_E2E_E2E_002 - Menu > BYOB > pick 2 > View your box > CHECKOUT at ${money(BOX2)} @e2e`, async ({
+  test(`EMB_E2E_E2E_002 - Menu > BYOB > pick 2 > View your box > CHECKOUT at the box-of-2 price @e2e`, async ({
     page,
   }) => {
-    await skipIfSoldOut(page, AMAROUGE.handle, URBAN_OUD.handle);
+    const [first, second] = await inStockSingles(
+      page,
+      AMAROUGE.handle,
+      URBAN_OUD.handle,
+    );
     const app = createPages(page);
     const byob = menuLink('BYOB');
 
@@ -151,9 +164,9 @@ test.describe(`${brand.name} end-to-end journeys`, () => {
       await expect(app.buildYourBox.addButtons.first()).toBeVisible();
     });
 
-    await test.step(`Pick ${AMAROUGE.name} and ${URBAN_OUD.name}; View your box`, async () => {
-      await app.buildYourBox.pick(AMAROUGE.name);
-      await app.buildYourBox.pick(URBAN_OUD.name);
+    await test.step(`Pick ${first.name} and ${second.name}; View your box`, async () => {
+      await app.buildYourBox.pick(first.name);
+      await app.buildYourBox.pick(second.name);
       await app.buildYourBox.openBox();
     });
 
@@ -173,52 +186,61 @@ test.describe(`${brand.name} end-to-end journeys`, () => {
     });
   });
 
-  test(`EMB_E2E_E2E_003 - add 1, add 1 more (15% off), remove 1 > CHECKOUT at ${money(UNIT_PRICE)} with no discount @e2e`, async ({
+  test(`EMB_E2E_E2E_003 - add 1, add 1 more (15% off), remove 1 > CHECKOUT at the single price with no discount @e2e`, async ({
     page,
   }) => {
-    await skipIfSoldOut(page, AMAROUGE.handle, URBAN_OUD.handle);
+    const [first, second] = await inStockSingles(
+      page,
+      AMAROUGE.handle,
+      URBAN_OUD.handle,
+    );
     const app = createPages(page);
 
-    await test.step(`${AMAROUGE.name}: ${money(UNIT_PRICE)}, no 15% yet`, async () => {
-      await app.product.addProduct(AMAROUGE.handle);
+    await test.step(`${first.name}: ${money(first.price)}, no 15% yet`, async () => {
+      await app.product.addProduct(first.handle);
       await expect(app.cartDrawer.rewardsLabel).toHaveText(
         cart.rewardLocked(MULTI_BUY.minSingles - 1),
       );
-      await expectTotal(app, UNIT_PRICE);
+      await expectTotal(app, first.price);
     });
 
-    await test.step(`+ ${URBAN_OUD.name}: 15% off, ${money(TWO_SINGLES)}`, async () => {
-      await app.product.addProduct(URBAN_OUD.handle);
+    await test.step(`+ ${second.name}: 15% off, ${money(singlesTotal(first, second))}`, async () => {
+      await app.product.addProduct(second.handle);
       await expect(app.cartDrawer.rewardsLabel).toHaveText(cart.rewardUnlocked);
-      await expectTotal(app, TWO_SINGLES);
+      await expectTotal(app, singlesTotal(first, second));
     });
 
-    await test.step(`Remove ${URBAN_OUD.name}: ${money(UNIT_PRICE)}`, async () => {
-      await app.cartDrawer.remove(URBAN_OUD.name);
-      await expectTotal(app, UNIT_PRICE);
+    await test.step(`Remove ${second.name}: ${money(first.price)}`, async () => {
+      await app.cartDrawer.remove(second.name);
+      await expectTotal(app, first.price);
     });
 
-    await test.step(`CHECKOUT: ${money(UNIT_PRICE)}, no "${MULTI_BUY.label}"`, async () => {
-      expect(await checkout(app)).toBeCloseTo(UNIT_PRICE, 2);
+    await test.step(`CHECKOUT: ${money(first.price)}, no "${MULTI_BUY.label}"`, async () => {
+      expect(await checkout(app)).toBeCloseTo(first.price, 2);
       await expect(app.checkout.discountLine(MULTI_BUY.label)).toHaveCount(0);
     });
   });
 
-  test(`EMB_E2E_E2E_004 - 2 singles survive a reload and a new tab > CHECKOUT at ${money(TWO_SINGLES)} @e2e`, async ({
+  test(`EMB_E2E_E2E_004 - 2 singles survive a reload and a new tab > CHECKOUT at the 2-single total @e2e`, async ({
     page,
   }) => {
-    await skipIfSoldOut(page, AMAROUGE.handle, URBAN_OUD.handle);
+    const [first, second] = await inStockSingles(
+      page,
+      AMAROUGE.handle,
+      URBAN_OUD.handle,
+    );
     const app = createPages(page);
     const names = [
-      await app.product.addProduct(AMAROUGE.handle),
-      await app.product.addProduct(URBAN_OUD.handle),
+      await app.product.addProduct(first.handle),
+      await app.product.addProduct(second.handle),
     ].sort();
-    await expectTotal(app, TWO_SINGLES);
+    const total = singlesTotal(first, second);
+    await expectTotal(app, total);
 
     const expectSameCart = async (on: App) => {
       await expect(on.cartDrawer.lines).toHaveCount(names.length);
       expect((await on.cartDrawer.lineNames()).sort()).toEqual(names);
-      await expectTotal(on, TWO_SINGLES);
+      await expectTotal(on, total);
     };
 
     await test.step('Reload and reopen the cart', async () => {
@@ -236,8 +258,8 @@ test.describe(`${brand.name} end-to-end journeys`, () => {
       await expectSameCart(tab);
     });
 
-    await test.step(`CHECKOUT: ${money(TWO_SINGLES)}`, async () => {
-      expect(await checkout(tab)).toBeCloseTo(TWO_SINGLES, 2);
+    await test.step(`CHECKOUT: ${money(total)}`, async () => {
+      expect(await checkout(tab)).toBeCloseTo(total, 2);
 
       for (const name of names) {
         await expect(tab.checkout.lineItem(name)).toBeVisible();
@@ -278,10 +300,14 @@ test.describe(`${brand.name} end-to-end journeys`, () => {
     });
   });
 
-  test(`EMB_E2E_E2E_008 - footer FAQs > Shipping Info > menu Shop All > add 2 singles > CHECKOUT at ${money(TWO_SINGLES)} @e2e`, async ({
+  test(`EMB_E2E_E2E_008 - footer FAQs > Shipping Info > menu Shop All > add 2 singles > CHECKOUT at the 2-single total @e2e`, async ({
     page,
   }) => {
-    await skipIfSoldOut(page, AMAROUGE.handle, URBAN_OUD.handle);
+    const [first, second] = await inStockSingles(
+      page,
+      AMAROUGE.handle,
+      URBAN_OUD.handle,
+    );
     const app = createPages(page);
     const shopAll = menuLink('Shop All');
     await app.home.open();
@@ -292,17 +318,17 @@ test.describe(`${brand.name} end-to-end journeys`, () => {
       });
     }
 
-    await test.step(`Menu > ${shopAll.label} > add ${AMAROUGE.name} and ${URBAN_OUD.name}`, async () => {
+    await test.step(`Menu > ${shopAll.label} > add ${first.name} and ${second.name}`, async () => {
       await app.header.navigateTo(shopAll.label, shopAll.path);
-      await addTwoFromListing(app);
+      await addTwoFromListing(app, [first, second]);
     });
 
-    await test.step(`CHECKOUT: ${money(TWO_SINGLES)}`, async () => {
-      expect(await checkout(app)).toBeCloseTo(TWO_SINGLES, 2);
+    await test.step(`CHECKOUT: ${money(singlesTotal(first, second))}`, async () => {
+      expect(await checkout(app)).toBeCloseTo(singlesTotal(first, second), 2);
     });
   });
 
-  test(`EMB_E2E_E2E_009 - ${AMAROUGE.name} + a recommended single > CHECKOUT at ${money(TWO_SINGLES)} @e2e`, async ({
+  test(`EMB_E2E_E2E_009 - ${AMAROUGE.name} + a recommended single > CHECKOUT at the 2-single total @e2e`, async ({
     page,
   }) => {
     await skipIfSoldOut(page, AMAROUGE.handle);
@@ -310,28 +336,34 @@ test.describe(`${brand.name} end-to-end journeys`, () => {
     const names = [await app.product.addProduct(AMAROUGE.handle)];
     await app.cartDrawer.close();
 
-    await test.step('Tap a recommended single and add it', async () => {
-      await app.product.recommendedProducts();
-      const recommended = await inStockSingle(
-        app.product.recommendationCards.locator(
-          brand.selectors.pdp.recommendationName,
-        ),
-        AMAROUGE.handle,
-      );
-      const handle = handleOf((await recommended.getAttribute('href')) ?? '');
-      const name = await app.product.text(recommended);
-      await recommended.click();
-      await app.product.waitForPath(
-        new RegExp(`/products/${escapeRegExp(handle)}$`),
-      );
-      await expect(app.product.title).toHaveText(name);
-      names.push(await app.product.addOpenProduct());
-      await expect(app.cartDrawer.lines).toHaveCount(2);
-      await expectTotal(app, TWO_SINGLES);
-    });
+    const total =
+      await test.step('Tap a recommended single and add it', async () => {
+        await app.product.recommendedProducts();
+        const recommended = await inStockSingle(
+          app.product.recommendationCards.locator(
+            brand.selectors.pdp.recommendationName,
+          ),
+          AMAROUGE.handle,
+        );
+        const handle = handleOf((await recommended.getAttribute('href')) ?? '');
+        const name = await app.product.text(recommended);
+        await recommended.click();
+        await app.product.waitForPath(
+          new RegExp(`/products/${escapeRegExp(handle)}$`),
+        );
+        await expect(app.product.title).toHaveText(name);
+        names.push(await app.product.addOpenProduct());
+        const sum = singlesTotal(
+          { price: UNIT_PRICE },
+          { price: await singlePrice(page, handle) },
+        );
+        await expect(app.cartDrawer.lines).toHaveCount(2);
+        await expectTotal(app, sum);
+        return sum;
+      });
 
-    await test.step(`CHECKOUT: 2 singles at ${money(TWO_SINGLES)}`, async () => {
-      expect(await checkout(app)).toBeCloseTo(TWO_SINGLES, 2);
+    await test.step(`CHECKOUT: 2 singles at ${money(total)}`, async () => {
+      expect(await checkout(app)).toBeCloseTo(total, 2);
 
       for (const name of names) {
         await expect(app.checkout.lineItem(name)).toBeVisible();
@@ -387,10 +419,14 @@ test.describe(`${brand.name} end-to-end journeys`, () => {
     });
   });
 
-  test(`EMB_E2E_E2E_011 - 404 > Shop all fragrances > add 2 singles > CHECKOUT at ${money(TWO_SINGLES)} @e2e`, async ({
+  test(`EMB_E2E_E2E_011 - 404 > Shop all fragrances > add 2 singles > CHECKOUT at the 2-single total @e2e`, async ({
     page,
   }) => {
-    await skipIfSoldOut(page, AMAROUGE.handle, URBAN_OUD.handle);
+    const [first, second] = await inStockSingles(
+      page,
+      AMAROUGE.handle,
+      URBAN_OUD.handle,
+    );
     const app = createPages(page);
     const notFound = brand.data.notFound;
 
@@ -405,11 +441,11 @@ test.describe(`${brand.name} end-to-end journeys`, () => {
       await app.collection.waitForPath(
         new RegExp(`${escapeRegExp(brand.paths.allProducts)}$`),
       );
-      await addTwoFromListing(app);
+      await addTwoFromListing(app, [first, second]);
     });
 
-    await test.step(`CHECKOUT: ${money(TWO_SINGLES)}`, async () => {
-      expect(await checkout(app)).toBeCloseTo(TWO_SINGLES, 2);
+    await test.step(`CHECKOUT: ${money(singlesTotal(first, second))}`, async () => {
+      expect(await checkout(app)).toBeCloseTo(singlesTotal(first, second), 2);
     });
   });
 
@@ -419,7 +455,6 @@ test.describe(`${brand.name} end-to-end journeys`, () => {
   }) => {
     await skipIfSoldOut(page, AMAROUGE.handle);
     const app = createPages(page);
-    const items = [{ kind: 'single' as const, quantity: 2 }];
     const names: string[] = [];
 
     await test.step('Home > Shop All View more', async () => {
@@ -429,18 +464,23 @@ test.describe(`${brand.name} end-to-end journeys`, () => {
       await app.collection.waitForPath(
         new RegExp(`${escapeRegExp(brand.paths.allProducts)}$`),
       );
+      // The home grid can still be mounted for a moment after the URL moves.
+      await expect(
+        app.collection.tabTo(brand.paths.allProducts),
+      ).toHaveAttribute('aria-current', 'page');
       await expect(app.collection.productCards.first()).toBeVisible();
     });
 
     await test.step('Scrolling loads more products', async () => {
       const before = await app.collection.productCount();
       expect(before).toBeLessThan(await app.collection.announcedCount());
-      await page.evaluate(() =>
-        window.scrollTo(0, document.documentElement.scrollHeight),
-      );
-      await expect
-        .poll(() => app.collection.productCount())
-        .toBeGreaterThan(before);
+      // Scripted scroll, repeated: Safari's smooth scroller can swallow one.
+      await expect(async () => {
+        await page.evaluate(() =>
+          window.scrollTo(0, document.documentElement.scrollHeight),
+        );
+        expect(await app.collection.productCount()).toBeGreaterThan(before);
+      }).toPass({ timeout: 30_000 });
       await app.collection.waitUntilSettled();
     });
 
@@ -470,33 +510,38 @@ test.describe(`${brand.name} end-to-end journeys`, () => {
       await app.cartDrawer.close();
     });
 
-    await test.step('Search panel: open a bestseller and add it', async () => {
-      await app.header.openSearch();
-      const bestseller = await inStockSingle(
-        app.searchDrawer.cardsIn(
-          app.searchDrawer.section(brand.data.search.headings.bestsellers),
-        ),
-        AMAROUGE.handle,
-      );
-      const href = (await bestseller.getAttribute('href')) ?? '';
-      const name = await app.searchDrawer.cardName(bestseller);
-      await bestseller.click();
-      await app.product.waitForPath(
-        new RegExp(`${escapeRegExp(href.split('?')[0])}$`),
-      );
-      await app.searchDrawer.waitUntilClosed();
-      await expect(app.product.title).toHaveText(name, { ignoreCase: true });
-      names.push(await app.product.addOpenProduct());
-    });
+    const total =
+      await test.step('Search panel: open a bestseller and add it', async () => {
+        await app.header.openSearch();
+        const bestseller = await inStockSingle(
+          app.searchDrawer.cardsIn(
+            app.searchDrawer.section(brand.data.search.headings.bestsellers),
+          ),
+          AMAROUGE.handle,
+        );
+        const href = (await bestseller.getAttribute('href')) ?? '';
+        const name = await app.searchDrawer.cardName(bestseller);
+        await bestseller.click();
+        await app.product.waitForPath(
+          new RegExp(`${escapeRegExp(href.split('?')[0])}$`),
+        );
+        await app.searchDrawer.waitUntilClosed();
+        await expect(app.product.title).toHaveText(name, { ignoreCase: true });
+        names.push(await app.product.addOpenProduct());
+        return singlesTotal(
+          { price: UNIT_PRICE },
+          { price: await singlePrice(page, handleOf(href)) },
+        );
+      });
 
-    await test.step(`Cart: ${cart.rewardUnlocked}, ${money(expectedTotal(items))}`, async () => {
+    await test.step(`Cart: ${cart.rewardUnlocked}, ${money(total)}`, async () => {
       await expect(app.cartDrawer.lines).toHaveCount(names.length);
       await expect(app.cartDrawer.rewardsLabel).toHaveText(cart.rewardUnlocked);
-      await expectTotal(app, expectedTotal(items));
+      await expectTotal(app, total);
     });
 
-    await test.step(`CHECKOUT: ${money(expectedTotal(items))}`, async () => {
-      expect(await checkout(app)).toBeCloseTo(expectedTotal(items), 2);
+    await test.step(`CHECKOUT: ${money(total)}`, async () => {
+      expect(await checkout(app)).toBeCloseTo(total, 2);
       await expect(app.checkout.discountLine(MULTI_BUY.label)).toBeVisible();
     });
   });

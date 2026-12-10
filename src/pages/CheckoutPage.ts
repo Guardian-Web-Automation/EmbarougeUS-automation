@@ -10,12 +10,31 @@ import { BasePage, escapeRegExp, parsePrice } from './BasePage';
 
 const sel = brand.selectors.checkout;
 
-export class CheckoutPage extends BasePage {
-  /** First table: one row per line item, after a header row. */
-  readonly lineItems = this.page.locator(sel.table).first();
+/** "Subtotal", which may go on to count the items. */
+const SUBTOTAL = new RegExp(`^${sel.subtotalRowHeader}\\b`, 'i');
 
-  /** Second table: Subtotal, discounts, Shipping, Total. */
-  readonly totals = this.page.locator(sel.table).nth(1);
+export class CheckoutPage extends BasePage {
+  private readonly tables = this.page.locator(sel.table);
+
+  /**
+   * One row per line item, after a header row. Mobile renders the summary
+   * more than once (header, page foot, a hidden copy), so the table is
+   * picked by what it holds and that it is shown, not by its place.
+   */
+  readonly lineItems = this.tables
+    .filter({ hasNot: this.page.locator(sel.rowHeader) })
+    .filter({ visible: true })
+    .first();
+
+  /** Subtotal, discounts, Shipping, Total: the shown table that has them. */
+  readonly totals = this.tables
+    .filter({
+      has: this.page.locator(sel.rowHeader, {
+        hasText: SUBTOTAL,
+      }),
+    })
+    .filter({ visible: true })
+    .first();
 
   readonly summaryToggle = this.visibleOf(sel.summaryToggle);
 
@@ -27,29 +46,44 @@ export class CheckoutPage extends BasePage {
   readonly heading = this.visibleOf(sel.heading);
   readonly country = this.page.locator(sel.country).first();
 
-  /** Opens the order summary, which mobile folds away behind a toggle. */
+  /**
+   * Opens the order summary, which mobile folds away behind a toggle.
+   * The server-rendered summary shows unfolded until hydration folds it,
+   * so the toggle's own state decides, not the table's visibility.
+   */
   async waitUntilOpen(): Promise<void> {
     await expect(this.page).toHaveURL(sel.url, { timeout: 60_000 });
-    await expect(this.lineItems).toBeAttached({ timeout: 45_000 });
+    await expect(this.tables.first()).toBeAttached({ timeout: 45_000 });
     await expect(async () => {
-      if (
-        !(await this.lineItems.isVisible()) &&
-        (await this.summaryToggle.isVisible())
-      ) {
-        await this.summaryToggle.click();
+      if (await this.summaryToggle.isVisible()) {
+        if (
+          (await this.summaryToggle.getAttribute('aria-expanded')) !== 'true'
+        ) {
+          await this.summaryToggle.click();
+        }
+
+        await expect(this.summaryToggle).toHaveAttribute(
+          'aria-expanded',
+          'true',
+          { timeout: 2_000 },
+        );
       }
 
       await expect(this.lineItems).toBeVisible({ timeout: 2_000 });
+      await expect(this.totals).toBeVisible({ timeout: 2_000 });
     }).toPass({ timeout: 45_000 });
-    await expect(this.totals).toBeVisible();
   }
 
-  private totalsRow(header: string): Locator {
+  /** The totals row headed exactly `header`, or matching it as a pattern. */
+  private totalsRow(header: string | RegExp): Locator {
     return this.totals
       .locator(sel.row)
       .filter({
         has: this.page.locator(sel.rowHeader, {
-          hasText: new RegExp(`^${header}$`, 'i'),
+          hasText:
+            typeof header === 'string'
+              ? new RegExp(`^${header}$`, 'i')
+              : header,
         }),
       })
       .first();
@@ -127,16 +161,34 @@ export class CheckoutPage extends BasePage {
     return total;
   }
 
-  async payableAmount(): Promise<number> {
-    const total = this.totalsRow(sel.totalRowHeader);
-    const amounts = (await this.text(total)).match(/\$\s?[\d,]+(?:\.\d+)?/g);
+  /** The last amount in a totals row, or 0 when the row or amount is absent. */
+  private async rowAmount(header: string | RegExp): Promise<number> {
+    const row = this.totalsRow(header);
 
-    if (!amounts?.length) {
+    if (!(await row.count())) {
+      return 0;
+    }
+
+    const amounts = (await this.text(row)).match(/\$\s?[\d,]+(?:\.\d+)?/g);
+    return amounts?.length ? parsePrice(amounts[amounts.length - 1]) : 0;
+  }
+
+  /**
+   * What the checkout charges before shipping. Shopify works the Total out
+   * with a request the checkout guard blocks, so its row shows a $0.00
+   * placeholder or goes; then the Subtotal row, the line items after their
+   * discounts, is the amount charged.
+   */
+  async payableAmount(): Promise<number> {
+    const total = await this.rowAmount(sel.totalRowHeader);
+    const payable = total || (await this.rowAmount(SUBTOTAL));
+
+    if (!payable) {
       throw new Error(
-        `No amount in the Total row: "${await this.text(total)}"`,
+        `No amount in the Total or Subtotal row: "${await this.text(this.totals)}"`,
       );
     }
 
-    return parsePrice(amounts[amounts.length - 1]);
+    return payable;
   }
 }

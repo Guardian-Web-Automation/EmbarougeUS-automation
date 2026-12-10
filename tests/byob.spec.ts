@@ -6,7 +6,8 @@
  *
  * Every BYOB card must be one of the singles; the store offers all of
  * them, not only the sheet's six (accepted). Bottles are picked from
- * in-stock ones: Midnight Mirage Bloom and Lumiora are sold out.
+ * in-stock ones: a bottle sold out on live is swapped at run time for an
+ * in-stock single (a `substituted` note).
  *
  * Mobile renders its own sticky bar and opens "Your box" as a bottom sheet
  * with its own CHECKOUT; desktop opens a panel above the bar and checks out
@@ -17,21 +18,45 @@
  *
  *   npx playwright test tests/byob.spec.ts
  */
+import { Page } from '@playwright/test';
 import { brand } from '../src/brand.config';
-import { expect, knownIssue, skipIfSoldOut, test } from '../src/fixtures';
+import {
+  boxContents,
+  expect,
+  expectBoxSizes,
+  inStockSingles,
+  knownIssue,
+  singlePrice,
+  test,
+} from '../src/fixtures';
 import { App, createPages, escapeRegExp } from '../src/pages';
-import { BOX2, BOX3, SHOW_COMPARE_AT, UNIT_PRICE } from '../utils/pricing';
+import { BOX2, BOX3, SHOW_COMPARE_AT } from '../utils/pricing';
 
 const box = brand.data.buildYourBox;
 const sel = brand.selectors.buildYourBox;
 const SINGLES = brand.data.pdp.handles;
 const PICKS = ['Amarouge', 'Urban Oud', '22° North', 'Arabian Noir'];
-const [FIRST, SECOND, THIRD, FOURTH] = PICKS;
+
+/** PICKS, with any bottle sold out on live swapped for an in-stock one. */
+async function inStockPicks(page: Page): Promise<string[]> {
+  return (await inStockSingles(page, ...PICKS)).map((pick) => pick.name);
+}
 
 /** The box reaches the cart within this; CHECKOUT stays disabled until then. */
 const CART_WRITE = 10_000;
 
 const money = (value: number) => `${brand.currencySymbol}${value.toFixed(2)}`;
+
+/** What `names` cost bought one by one, each at its own live price. */
+async function separately(page: Page, names: string[]): Promise<number> {
+  let cents = 0;
+
+  for (const name of names) {
+    cents += Math.round((await singlePrice(page, name)) * 100);
+  }
+
+  return cents / 100;
+}
 
 async function expectBoxPrice(
   app: App,
@@ -74,7 +99,7 @@ test.describe(`${brand.name} build your own box`, () => {
   test('EMB_BYOB_POS_001 - loads with title, sections, cards and the sticky bar @smoke', async ({
     page,
   }) => {
-    await skipIfSoldOut(page, ...PICKS);
+    const picks = await inStockPicks(page);
     const app = createPages(page);
     await app.buildYourBox.open();
 
@@ -91,22 +116,26 @@ test.describe(`${brand.name} build your own box`, () => {
       );
     });
 
-    await test.step(`Every card at ${money(UNIT_PRICE)} with no struck price`, async () => {
+    await test.step('Every card at its own price with no struck price', async () => {
       const count = await app.buildYourBox.cards.count();
 
       for (let index = 0; index < count; index += 1) {
         const card = app.buildYourBox.cards.nth(index);
+        const name = await app.buildYourBox.text(
+          card.locator(sel.cardName).first(),
+        );
         expect(
           await app.buildYourBox.priceOf(card.locator(sel.cardPrice).first()),
-        ).toBe(UNIT_PRICE);
+          name,
+        ).toBe(await singlePrice(page, name));
         await expect(card.locator(sel.cardComparePrice)).toHaveCount(
           Number(SHOW_COMPARE_AT),
         );
       }
     });
 
-    await test.step(`ADD TO BOX on ${PICKS.join(', ')}`, async () => {
-      for (const name of PICKS) {
+    await test.step(`ADD TO BOX on ${picks.join(', ')}`, async () => {
+      for (const name of picks) {
         await expect(app.buildYourBox.addButton(name)).toHaveText(
           new RegExp(`^\\s*${box.addLabel}\\s*$`, 'i'),
         );
@@ -132,7 +161,7 @@ test.describe(`${brand.name} build your own box`, () => {
     );
   });
 
-  test(`EMB_BYOB_POS_002 - every card is one of the ${brand.data.single.count} singles, named and at ${money(UNIT_PRICE)}, no combos or bundles @sanity`, async ({
+  test(`EMB_BYOB_POS_002 - every card is one of the ${brand.data.single.count} singles, named and at the single price, no combos or bundles @sanity`, async ({
     page,
   }) => {
     const app = createPages(page);
@@ -150,13 +179,13 @@ test.describe(`${brand.name} build your own box`, () => {
           .split('/')
           .pop() ?? '';
 
-      await test.step(`${name || `card ${index + 1}`}: a single at ${money(UNIT_PRICE)}`, async () => {
+      await test.step(`${name || `card ${index + 1}`}: a single at its own price`, async () => {
         expect(name).not.toBe('');
         expect(SINGLES).toContain(handle);
         expect(`${name} ${handle}`).not.toMatch(brand.data.comboPattern);
         expect(
           await app.buildYourBox.priceOf(card.locator(sel.cardPrice).first()),
-        ).toBe(UNIT_PRICE);
+        ).toBe(await singlePrice(page, handle));
       });
     }
   });
@@ -164,23 +193,23 @@ test.describe(`${brand.name} build your own box`, () => {
   test('EMB_BYOB_POS_003 - picking one ticks the card and still asks for 2 or 3 @sanity', async ({
     page,
   }) => {
-    await skipIfSoldOut(page, FIRST);
+    const [first] = await inStockPicks(page);
     const app = createPages(page);
     await app.buildYourBox.open();
 
-    await test.step(`ADD TO BOX on ${FIRST}`, async () => {
-      await app.buildYourBox.pick(FIRST);
+    await test.step(`ADD TO BOX on ${first}`, async () => {
+      await app.buildYourBox.pick(first);
     });
 
     await test.step('"1 selected", a tick and a quantity stepper', async () => {
       await expect(app.buildYourBox.selectedCount).toHaveText(
         /^\s*1 selected\s*$/,
       );
-      await expect(app.buildYourBox.cardTick(FIRST)).toBeVisible();
-      await expect(app.buildYourBox.takeOneOutButton(FIRST)).toBeVisible();
-      await expect(app.buildYourBox.addAnotherButton(FIRST)).toBeVisible();
-      await expect(app.buildYourBox.cardQuantity(FIRST)).toHaveText('1');
-      await expect(app.buildYourBox.addButton(FIRST)).toHaveCount(0);
+      await expect(app.buildYourBox.cardTick(first)).toBeVisible();
+      await expect(app.buildYourBox.takeOneOutButton(first)).toBeVisible();
+      await expect(app.buildYourBox.addAnotherButton(first)).toBeVisible();
+      await expect(app.buildYourBox.cardQuantity(first)).toHaveText('1');
+      await expect(app.buildYourBox.addButton(first)).toHaveCount(0);
     });
 
     await test.step('The bar still asks for 2 or 3', async () => {
@@ -190,13 +219,14 @@ test.describe(`${brand.name} build your own box`, () => {
     });
   });
 
-  test(`EMB_BYOB_POS_004 - picking two unlocks the box at ${money(BOX2)} @smoke`, async ({
+  test(`EMB_BYOB_POS_004 - picking two unlocks the box-of-2 price @smoke`, async ({
     page,
   }) => {
-    await skipIfSoldOut(page, FIRST, SECOND);
+    const [first, second] = await inStockPicks(page);
     const app = createPages(page);
-    const saving = 2 * UNIT_PRICE - BOX2;
-    await app.buildYourBox.buildBox([FIRST, SECOND]);
+    const struck = await separately(page, [first, second]);
+    const saving = struck - BOX2;
+    await app.buildYourBox.buildBox([first, second]);
 
     await test.step(`"${box.bar.twoUnlocked}", "${box.bar.twoHint}", "${box.bar.saving} ${money(saving)}"`, async () => {
       const bar = await app.buildYourBox.barText();
@@ -205,19 +235,20 @@ test.describe(`${brand.name} build your own box`, () => {
       expect(bar).toContain(`${box.bar.saving} ${money(saving)}`);
     });
 
-    await test.step(`${money(BOX2)} struck ${money(2 * UNIT_PRICE)}`, async () => {
-      await expectBoxPrice(app, BOX2, 2 * UNIT_PRICE);
+    await test.step(`${money(BOX2)} struck ${money(struck)}`, async () => {
+      await expectBoxPrice(app, BOX2, struck);
     });
   });
 
-  test(`EMB_BYOB_POS_005 - picking three completes the box at ${money(BOX3)} @smoke`, async ({
+  test(`EMB_BYOB_POS_005 - picking three completes the box at the box-of-3 price @smoke`, async ({
     page,
     isMobile,
   }) => {
-    await skipIfSoldOut(page, FIRST, SECOND, THIRD);
+    const [first, second, third] = await inStockPicks(page);
     const app = createPages(page);
-    const saving = 3 * UNIT_PRICE - BOX3;
-    await app.buildYourBox.buildBox([FIRST, SECOND, THIRD]);
+    const struck = await separately(page, [first, second, third]);
+    const saving = struck - BOX3;
+    await app.buildYourBox.buildBox([first, second, third]);
 
     // Only the mobile bar carries "You save"; desktop shows CHECKOUT there.
     await test.step(`"${box.bar.complete}", "${box.bar.bestValue(money(BOX3))}", "${box.bar.saving} ${money(saving)}" (mobile)`, async () => {
@@ -235,17 +266,17 @@ test.describe(`${brand.name} build your own box`, () => {
       }
     });
 
-    await test.step(`${money(BOX3)} struck ${money(3 * UNIT_PRICE)}`, async () => {
-      await expectBoxPrice(app, BOX3, 3 * UNIT_PRICE);
+    await test.step(`${money(BOX3)} struck ${money(struck)}`, async () => {
+      await expectBoxPrice(app, BOX3, struck);
     });
   });
 
   test('EMB_BYOB_BND_006 - a fourth perfume cannot be added @sanity', async ({
     page,
   }) => {
-    await skipIfSoldOut(page, ...PICKS);
+    const [first, second, third, fourth] = await inStockPicks(page);
     const app = createPages(page);
-    await app.buildYourBox.buildBox([FIRST, SECOND, THIRD]);
+    await app.buildYourBox.buildBox([first, second, third]);
 
     await test.step('Every other ADD TO BOX and every + is disabled', async () => {
       const count = await app.buildYourBox.addButtons.count();
@@ -254,48 +285,49 @@ test.describe(`${brand.name} build your own box`, () => {
         await expect(app.buildYourBox.addButtons.nth(index)).toBeDisabled();
       }
 
-      for (const name of [FIRST, SECOND, THIRD]) {
+      for (const name of [first, second, third]) {
         await expect(app.buildYourBox.addAnotherButton(name)).toBeDisabled();
       }
     });
 
-    await test.step(`Tap ADD TO BOX on ${FOURTH}: the count stays 3`, async () => {
-      await app.buildYourBox.addButton(FOURTH).click({ force: true });
+    await test.step(`Tap ADD TO BOX on ${fourth}: the count stays 3`, async () => {
+      await app.buildYourBox.addButton(fourth).click({ force: true });
       await expect(app.buildYourBox.selectedCount).toHaveText(
         /^\s*3 selected\s*$/,
       );
-      await expect(app.buildYourBox.cardTick(FOURTH)).toHaveCount(0);
+      await expect(app.buildYourBox.cardTick(fourth)).toHaveCount(0);
     });
   });
 
-  test(`EMB_BYOB_POS_009 - − takes one out and reprices the box to ${money(BOX2)} @sanity`, async ({
+  test(`EMB_BYOB_POS_009 - − takes one out and reprices the box to the box-of-2 price @sanity`, async ({
     page,
   }) => {
-    await skipIfSoldOut(page, FIRST, SECOND, THIRD);
+    const [first, second, third] = await inStockPicks(page);
     const app = createPages(page);
-    await app.buildYourBox.buildBox([FIRST, SECOND, THIRD]);
+    await app.buildYourBox.buildBox([first, second, third]);
 
-    await test.step(`Tap − on ${THIRD}`, async () => {
-      await app.buildYourBox.takeOneOut(THIRD);
+    await test.step(`Tap − on ${third}`, async () => {
+      await app.buildYourBox.takeOneOut(third);
     });
 
     await test.step(`"2 selected" at ${money(BOX2)}`, async () => {
       await expect(app.buildYourBox.selectedCount).toHaveText(
         /^\s*2 selected\s*$/,
       );
-      await expect(app.buildYourBox.addButton(THIRD)).toBeEnabled();
+      await expect(app.buildYourBox.addButton(third)).toBeEnabled();
       expect(await app.buildYourBox.barText()).toContain(box.bar.twoUnlocked);
-      await expectBoxPrice(app, BOX2, 2 * UNIT_PRICE);
+      await expectBoxPrice(app, BOX2, await separately(page, [first, second]));
     });
   });
 
   test('EMB_BYOB_POS_010 - "View your box" lists the bottles, the box offer and CHECKOUT @sanity', async ({
     page,
   }) => {
-    await skipIfSoldOut(page, FIRST, SECOND, THIRD);
+    const [first, second, third] = await inStockPicks(page);
     const app = createPages(page);
     const rows = box.panelRows;
-    await app.buildYourBox.buildBox([FIRST, SECOND, THIRD]);
+    const subtotal = await separately(page, [first, second, third]);
+    await app.buildYourBox.buildBox([first, second, third]);
 
     await test.step('Open "View your box"', async () => {
       await app.buildYourBox.openBox();
@@ -306,23 +338,23 @@ test.describe(`${brand.name} build your own box`, () => {
         `${box.panelTitle.label} ${box.panelTitle.count(3)}`,
       );
       expect(await app.buildYourBox.panelNames()).toEqual([
-        FIRST,
-        SECOND,
-        THIRD,
+        first,
+        second,
+        third,
       ]);
       expect(await app.buildYourBox.panelImageCount()).toBe(3);
     });
 
-    await test.step(`${rows.subtotal} ${money(3 * UNIT_PRICE)}, ${rows.offer} −${money(3 * UNIT_PRICE - BOX3)}, ${rows.total} ${money(BOX3)}`, async () => {
+    await test.step(`${rows.subtotal} ${money(subtotal)}, ${rows.offer} −${money(subtotal - BOX3)}, ${rows.total} ${money(BOX3)}`, async () => {
       const row = (label: string, value: string) =>
         new RegExp(`^${escapeRegExp(label)}\\s*${value}$`);
 
       await expect(app.buildYourBox.panelRows).toHaveText([
         row(
           `${rows.subtotal} ${box.panelTitle.count(3)}`,
-          escapeRegExp(money(3 * UNIT_PRICE)),
+          escapeRegExp(money(subtotal)),
         ),
-        row(rows.offer, `[−-]${escapeRegExp(money(3 * UNIT_PRICE - BOX3))}`),
+        row(rows.offer, `[−-]${escapeRegExp(money(subtotal - BOX3))}`),
         row(rows.total, escapeRegExp(money(BOX3))),
       ]);
     });
@@ -332,28 +364,31 @@ test.describe(`${brand.name} build your own box`, () => {
     });
   });
 
-  test(`EMB_BYOB_POS_013 - two picks are one "${box.cartLine(2)}" cart line at ${money(BOX2)} @smoke`, async ({
+  test(`EMB_BYOB_POS_013 - two picks are one "${box.cartLine(2)}" cart line at the box-of-2 price @smoke`, async ({
     page,
   }) => {
-    await skipIfSoldOut(page, FIRST, SECOND);
+    const [first, second] = await inStockPicks(page);
     const app = createPages(page);
     const line = box.cartLine(2);
-    await app.buildYourBox.buildBox([FIRST, SECOND]);
+    await app.buildYourBox.buildBox([first, second]);
 
     await test.step('Open the cart', async () => {
       await app.header.openCart();
     });
 
-    await test.step(`One "${line}" line with both names at ${money(BOX2)}`, async () => {
-      await expect(app.cartDrawer.lineFor(line)).toBeVisible({
-        timeout: CART_WRITE,
+    const details =
+      await test.step(`One "${line}" line with both names at ${money(BOX2)}`, async () => {
+        await expect(app.cartDrawer.lineFor(line)).toBeVisible({
+          timeout: CART_WRITE,
+        });
+        await expect(app.cartDrawer.lines).toHaveCount(1);
+        const lineDetails = await app.cartDrawer.lineDetails(line);
+        expect(lineDetails).toContainEqual(
+          expect.stringMatching(boxContents([first, second])),
+        );
+        expect(await app.cartDrawer.linePriceOf(line)).toBeCloseTo(BOX2, 2);
+        return lineDetails;
       });
-      await expect(app.cartDrawer.lines).toHaveCount(1);
-      expect(await app.cartDrawer.lineDetails(line)).toContain(
-        box.contents([FIRST, SECOND]),
-      );
-      expect(await app.cartDrawer.linePriceOf(line)).toBeCloseTo(BOX2, 2);
-    });
 
     await test.step('The line links nowhere', async () => {
       const url = page.url();
@@ -365,14 +400,16 @@ test.describe(`${brand.name} build your own box`, () => {
       expect(page.url()).toBe(url);
       await app.cartDrawer.waitUntilOpen();
     });
+
+    await expectBoxSizes(details, [first, second]);
   });
 
-  test(`EMB_BYOB_POS_019 - CHECKOUT takes "${box.cartLine(3)}" to Shopify at ${money(BOX3)} @e2e`, async ({
+  test(`EMB_BYOB_POS_019 - CHECKOUT takes "${box.cartLine(3)}" to Shopify at the box-of-3 price @e2e`, async ({
     page,
   }) => {
-    await skipIfSoldOut(page, FIRST, SECOND, THIRD);
+    const [first, second, third] = await inStockPicks(page);
     const app = createPages(page);
-    await app.buildYourBox.buildBox([FIRST, SECOND, THIRD]);
+    await app.buildYourBox.buildBox([first, second, third]);
 
     await test.step('CHECKOUT is enabled', async () => {
       await expectCheckoutEnabled(app);
@@ -391,10 +428,10 @@ test.describe(`${brand.name} build your own box`, () => {
     });
   });
 
-  test(`EMB_BYOB_E2E_023 - Menu > BYOB > pick 3 > View box > CHECKOUT at ${money(BOX3)} @e2e`, async ({
+  test(`EMB_BYOB_E2E_023 - Menu > BYOB > pick 3 > View box > CHECKOUT at the box-of-3 price @e2e`, async ({
     page,
   }) => {
-    await skipIfSoldOut(page, FIRST, SECOND, THIRD);
+    const [first, second, third] = await inStockPicks(page);
     const app = createPages(page);
     const byob = brand.data.menu.links.find((link) => link.label === 'BYOB');
 
@@ -409,7 +446,7 @@ test.describe(`${brand.name} build your own box`, () => {
     });
 
     await test.step('Pick three and view the box', async () => {
-      for (const name of [FIRST, SECOND, THIRD]) {
+      for (const name of [first, second, third]) {
         await app.buildYourBox.pick(name);
       }
 
@@ -421,27 +458,27 @@ test.describe(`${brand.name} build your own box`, () => {
     });
   });
 
-  test(`EMB_BYOB_E2E_024 - change of mind: swap a bottle in "Your box", then CHECKOUT at ${money(BOX3)} @e2e`, async ({
+  test(`EMB_BYOB_E2E_024 - change of mind: swap a bottle in "Your box", then CHECKOUT at the box-of-3 price @e2e`, async ({
     page,
   }) => {
-    await skipIfSoldOut(page, ...PICKS);
+    const [first, second, third, fourth] = await inStockPicks(page);
     const app = createPages(page);
-    await app.buildYourBox.buildBox([FIRST, SECOND, THIRD]);
+    await app.buildYourBox.buildBox([first, second, third]);
 
-    await test.step(`Remove ${SECOND} in "Your box"`, async () => {
+    await test.step(`Remove ${second} in "Your box"`, async () => {
       await app.buildYourBox.openBox();
-      await app.buildYourBox.removeFromBox(SECOND);
+      await app.buildYourBox.removeFromBox(second);
       await app.buildYourBox.closeBox();
     });
 
-    await test.step(`Pick ${FOURTH}`, async () => {
-      await app.buildYourBox.pick(FOURTH);
+    await test.step(`Pick ${fourth}`, async () => {
+      await app.buildYourBox.pick(fourth);
     });
 
     await test.step('The box holds the final three', async () => {
       await app.buildYourBox.openBox();
       expect((await app.buildYourBox.panelNames()).sort()).toEqual(
-        [FIRST, THIRD, FOURTH].sort(),
+        [first, third, fourth].sort(),
       );
       expect(await app.buildYourBox.panelTitleText()).toBe(
         `${box.panelTitle.label} ${box.panelTitle.count(3)}`,

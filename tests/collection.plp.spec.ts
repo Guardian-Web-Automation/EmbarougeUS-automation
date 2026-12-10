@@ -14,14 +14,20 @@
  */
 import { Locator } from '@playwright/test';
 import { brand } from '../src/brand.config';
-import { expect, skipAsSoldOut, skipIfSoldOut, test } from '../src/fixtures';
+import {
+  expect,
+  singlePrice,
+  skipAsSoldOut,
+  skipIfSoldOut,
+  test,
+} from '../src/fixtures';
 import { App, ProductCard, createPages } from '../src/pages';
 import {
   MULTI_BUY,
   SHOW_COMPARE_AT,
   TOLERANCE,
   UNIT_PRICE,
-  expectedTotal,
+  singlesTotal,
 } from '../utils/pricing';
 
 const plp = brand.data.collection;
@@ -222,8 +228,10 @@ test.describe(`${brand.name} collection page`, () => {
     expect(await card.nameText()).not.toBe('');
     expect(await card.notesText()).not.toBe('');
 
-    if (SINGLES.has(await card.handleText())) {
-      expect(await card.priceValue()).toBe(UNIT_PRICE);
+    const handle = await card.handleText();
+
+    if (SINGLES.has(handle)) {
+      expect(await card.priceValue()).toBe(await singlePrice(page, handle));
     }
 
     await expect(card.comparePrice).toHaveCount(Number(SHOW_COMPARE_AT));
@@ -399,8 +407,8 @@ test.describe(`${brand.name} collection page`, () => {
     page,
   }) => {
     const app = createPages(page);
-    const total = expectedTotal([{ kind: 'single', quantity: 2 }]);
     const added: string[] = [];
+    const prices: { price: number }[] = [];
 
     await app.collection.open(all);
 
@@ -419,7 +427,9 @@ test.describe(`${brand.name} collection page`, () => {
     for (const [index, card] of cards.entries()) {
       await test.step(`Add card ${index + 1}`, async () => {
         added.push(await card.nameText());
-        expect(await card.priceValue()).toBe(UNIT_PRICE);
+        const price = await singlePrice(page, await card.handleText());
+        expect(await card.priceValue()).toBe(price);
+        prices.push({ price });
         await card.addToCart();
         await app.cartDrawer.waitUntilOpen();
 
@@ -428,6 +438,8 @@ test.describe(`${brand.name} collection page`, () => {
         }
       });
     }
+
+    const total = singlesTotal(...prices);
 
     await test.step('Cart holds both singles at the expected total', async () => {
       await expect(app.cartDrawer.lines).toHaveCount(2);
@@ -531,7 +543,7 @@ test.describe(`${brand.name} collection page`, () => {
 
     const cards: { handle: string; name: string; price: number }[] = [];
 
-    await test.step('Every card: singles at the unit price, no compare-at or %', async () => {
+    await test.step('Every card: singles at their own price, no compare-at or %', async () => {
       const mismatches: string[] = [];
 
       for (const card of await app.collection.cardsIn(page.locator('main'))) {
@@ -542,7 +554,10 @@ test.describe(`${brand.name} collection page`, () => {
         };
         cards.push(entry);
 
-        if (SINGLES.has(entry.handle) && entry.price !== UNIT_PRICE) {
+        if (
+          SINGLES.has(entry.handle) &&
+          entry.price !== (await singlePrice(page, entry.handle))
+        ) {
           mismatches.push(`${entry.name}: card ${entry.price}`);
         }
 
@@ -635,8 +650,8 @@ test.describe(`${brand.name} collection page`, () => {
     await page.setViewportSize(DESKTOP);
     const app = createPages(page);
     const women = tabPath('Women');
-    const total = expectedTotal([{ kind: 'single', quantity: 2 }]);
     const added: string[] = [];
+    const prices: { price: number }[] = [];
 
     await app.collection.open(all);
 
@@ -662,6 +677,9 @@ test.describe(`${brand.name} collection page`, () => {
     for (const [index, card] of cards.entries()) {
       await test.step(`Hover and add card ${index + 1}`, async () => {
         added.push(await card.nameText());
+        prices.push({
+          price: await singlePrice(page, await card.handleText()),
+        });
         await card.image.hover();
         await card.addButton.hover();
         await card.addToCart();
@@ -672,6 +690,8 @@ test.describe(`${brand.name} collection page`, () => {
         }
       });
     }
+
+    const total = singlesTotal(...prices);
 
     await test.step('Cart holds both singles at the expected total', async () => {
       await expect(app.cartDrawer.lines).toHaveCount(2);

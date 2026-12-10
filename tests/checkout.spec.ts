@@ -12,7 +12,13 @@
  *   npx playwright test tests/checkout.spec.ts
  */
 import { brand } from '../src/brand.config';
-import { expect, skipIfSoldOut, test } from '../src/fixtures';
+import {
+  Single,
+  expect,
+  inStockSingles,
+  skipIfSoldOut,
+  test,
+} from '../src/fixtures';
 import { App, createPages, escapeRegExp } from '../src/pages';
 import {
   BOX2,
@@ -28,12 +34,17 @@ const AMAROUGE = 'amarouge';
 const BOX = ['Amarouge', 'Urban Oud', '22° North'];
 const COUNTRY = { code: 'US', name: 'United States' };
 const IPHONE_SE = { width: 375, height: 667 };
-/** E2E_021: two singles, the combo and a box of 2. */
-const MIXED = expectedTotal([
-  { kind: 'single', quantity: 2 },
-  { kind: 'combo', quantity: 1 },
-  { kind: 'box2', quantity: 1 },
-]);
+/** E2E_021: two singles at their own prices, the combo and a box of 2. */
+const mixed = (singles: Single[]) =>
+  expectedTotal([
+    ...singles.map(({ price }) => ({
+      kind: 'single' as const,
+      quantity: 1,
+      price,
+    })),
+    { kind: 'combo', quantity: 1 },
+    { kind: 'box2', quantity: 1 },
+  ]);
 
 const money = (value: number) => `${brand.currencySymbol}${value.toFixed(2)}`;
 const singles = (quantity: number) =>
@@ -91,7 +102,7 @@ async function bestsellerToCheckout(app: App): Promise<void> {
 }
 
 test.describe(`${brand.name} checkout`, () => {
-  test(`EMB_CHK_POS_001 - Amarouge ×1 > CHECKOUT opens Shopify checkout at ${money(UNIT_PRICE)} @smoke`, async ({
+  test(`EMB_CHK_POS_001 - Amarouge ×1 > CHECKOUT opens Shopify checkout at the single price @smoke`, async ({
     page,
   }) => {
     await skipIfSoldOut(page, AMAROUGE);
@@ -110,7 +121,7 @@ test.describe(`${brand.name} checkout`, () => {
     });
   });
 
-  test(`EMB_CHK_POS_002 - Amarouge ×2: Est. Total and the CHECKOUT button both read ${money(singles(2))} @smoke`, async ({
+  test(`EMB_CHK_POS_002 - Amarouge ×2: Est. Total and the CHECKOUT button both read the 2-single total @smoke`, async ({
     page,
   }) => {
     await skipIfSoldOut(page, AMAROUGE);
@@ -124,12 +135,12 @@ test.describe(`${brand.name} checkout`, () => {
     await app.cartDrawer.waitUntilSettled();
   });
 
-  test(`EMB_CHK_POS_003 - CHECKOUT on the BYOB bar takes "${box.cartLine(3)}" to Shopify at ${money(BOX3)} @e2e`, async ({
+  test(`EMB_CHK_POS_003 - CHECKOUT on the BYOB bar takes "${box.cartLine(3)}" to Shopify at the box-of-3 price @e2e`, async ({
     page,
   }) => {
-    await skipIfSoldOut(page, ...BOX);
+    const picks = await inStockSingles(page, ...BOX);
     const app = createPages(page);
-    await app.buildYourBox.buildBox(BOX);
+    await app.buildYourBox.buildBox(picks.map((pick) => pick.name));
 
     await test.step('CHECKOUT on the bar', async () => {
       await expect(app.buildYourBox.barCheckout).toBeEnabled({
@@ -152,12 +163,19 @@ test.describe(`${brand.name} checkout`, () => {
   test(`EMB_CHK_POS_005 - the order summary lists every cart line with its quantity, name and price @sanity @mobile-only`, async ({
     page,
   }) => {
-    const picks = ['Amarouge', 'Urban Oud', 'Arabian Noir'];
-    await skipIfSoldOut(page, '22-north', 'combo', ...picks);
+    await skipIfSoldOut(page, 'combo');
+    const [single, ...bottles] = await inStockSingles(
+      page,
+      '22-north',
+      'Amarouge',
+      'Urban Oud',
+      'Arabian Noir',
+    );
+    const picks = bottles.map((bottle) => bottle.name);
     const app = createPages(page);
 
-    await test.step(`22° North ×2, ${combo.name}, ${box.cartLine(3)}`, async () => {
-      await app.product.addProduct('22-north', 2);
+    await test.step(`${single.name} ×2, ${combo.name}, ${box.cartLine(3)}`, async () => {
+      await app.product.addProduct(single.handle, 2);
       await app.product.open();
       await app.product.addCombo();
       await app.cartDrawer.waitUntilOpen();
@@ -168,7 +186,7 @@ test.describe(`${brand.name} checkout`, () => {
       await expectTotal(
         app,
         expectedTotal([
-          { kind: 'single', quantity: 2 },
+          { kind: 'single', quantity: 2, price: single.price },
           { kind: 'combo', quantity: 1 },
           { kind: 'box3', quantity: 1 },
         ]),
@@ -210,7 +228,7 @@ test.describe(`${brand.name} checkout`, () => {
     }
   });
 
-  test(`EMB_CHK_POS_006 - Amarouge ×2 > checkout: "${MULTI_BUY.label}" and ${money(singles(2))} @smoke`, async ({
+  test(`EMB_CHK_POS_006 - Amarouge ×2 > checkout: "${MULTI_BUY.label}" and the 2-single total @smoke`, async ({
     page,
   }) => {
     await skipIfSoldOut(page, AMAROUGE);
@@ -246,7 +264,7 @@ test.describe(`${brand.name} checkout`, () => {
     });
   });
 
-  test(`EMB_CHK_E2E_020 - Home > Bestseller > qty 2 > ADD TO CART > CHECKOUT at ${money(singles(2))} @e2e`, async ({
+  test(`EMB_CHK_E2E_020 - Home > Bestseller > qty 2 > ADD TO CART > CHECKOUT at the 2-single total @e2e`, async ({
     page,
   }) => {
     await skipIfSoldOut(page, AMAROUGE);
@@ -256,7 +274,7 @@ test.describe(`${brand.name} checkout`, () => {
   test.describe('iPhone SE', () => {
     test.use({ viewport: IPHONE_SE });
 
-    test(`EMB_CHK_E2E_020 - iPhone SE ${IPHONE_SE.width}×${IPHONE_SE.height}: Home > Bestseller > qty 2 > ADD TO CART > CHECKOUT at ${money(singles(2))} @e2e @mobile-only`, async ({
+    test(`EMB_CHK_E2E_020 - iPhone SE ${IPHONE_SE.width}×${IPHONE_SE.height}: Home > Bestseller > qty 2 > ADD TO CART > CHECKOUT at the 2-single total @e2e @mobile-only`, async ({
       page,
     }) => {
       await skipIfSoldOut(page, AMAROUGE);
@@ -264,22 +282,24 @@ test.describe(`${brand.name} checkout`, () => {
     });
   });
 
-  test(`EMB_CHK_E2E_021 - 2 singles + Add Combo on Amarouge + box of 2 > CHECKOUT at ${money(MIXED)} @e2e`, async ({
+  test(`EMB_CHK_E2E_021 - 2 singles + Add Combo on Amarouge + box of 2 > CHECKOUT at the expected total @e2e`, async ({
     page,
   }) => {
-    await skipIfSoldOut(
-      page,
-      AMAROUGE,
-      'urban-oud',
-      'combo',
-      ...BOX.slice(0, 2),
+    await skipIfSoldOut(page, 'combo');
+    const singles = await inStockSingles(page, AMAROUGE, 'urban-oud');
+    const picks = (await inStockSingles(page, ...BOX.slice(0, 2))).map(
+      (pick) => pick.name,
     );
     const app = createPages(page);
 
-    await test.step('Amarouge and Urban Oud', async () => {
-      await app.product.addProduct(AMAROUGE);
-      await app.product.addProduct('urban-oud');
-    });
+    await test.step(
+      singles.map((single) => single.name).join(' and '),
+      async () => {
+        for (const single of singles) {
+          await app.product.addProduct(single.handle);
+        }
+      },
+    );
 
     await test.step(`Add Combo on the Amarouge page: ${combo.name}`, async () => {
       await app.product.open(AMAROUGE);
@@ -289,23 +309,23 @@ test.describe(`${brand.name} checkout`, () => {
     });
 
     await test.step(`${box.cartLine(2)} at ${money(BOX2)}`, async () => {
-      await app.buildYourBox.buildBox(BOX.slice(0, 2));
+      await app.buildYourBox.buildBox(picks);
       await app.header.openCart();
       await expect(app.cartDrawer.lineFor(box.cartLine(2))).toBeVisible();
       await expect(app.cartDrawer.lines).toHaveCount(4);
     });
 
     const cartTotal =
-      await test.step(`Cart: Est. Total ${money(MIXED)}`, async () => {
-        await expectTotal(app, MIXED);
+      await test.step(`Cart: Est. Total ${money(mixed(singles))}`, async () => {
+        await expectTotal(app, mixed(singles));
         return app.cartDrawer.totalValue();
       });
 
-    await test.step(`Checkout: ${money(MIXED)}, as the cart`, async () => {
+    await test.step(`Checkout: ${money(mixed(singles))}, as the cart`, async () => {
       const total = await checkout(app);
       await expect(app.checkout.discountLine(MULTI_BUY.label)).toBeVisible();
       expect(total).toBeCloseTo(cartTotal, 2);
-      expect(total).toBeCloseTo(MIXED, 2);
+      expect(total).toBeCloseTo(mixed(singles), 2);
     });
   });
 });

@@ -16,14 +16,13 @@
  */
 import { Locator } from '@playwright/test';
 import { brand } from '../src/brand.config';
-import { expect, skipIfSoldOut, test } from '../src/fixtures';
+import { expect, singlePrice, skipIfSoldOut, test } from '../src/fixtures';
 import { App, createPages, escapeRegExp } from '../src/pages';
 import {
   MULTI_BUY,
   SHOW_COMPARE_AT,
   TOLERANCE,
-  UNIT_PRICE,
-  expectedTotal,
+  singlesTotal,
 } from '../utils/pricing';
 
 const search = brand.data.search;
@@ -145,7 +144,9 @@ test.describe(`${brand.name} search`, () => {
         const card = cards.nth(index);
         const name = await app.searchDrawer.cardName(card);
         expect(name).not.toBe('');
-        expect(await app.searchDrawer.cardPrice(card), name).toBe(UNIT_PRICE);
+        expect(await app.searchDrawer.cardPrice(card), name).toBe(
+          await singlePrice(page, name),
+        );
       }
     });
   });
@@ -189,7 +190,9 @@ test.describe(`${brand.name} search`, () => {
       expect(await app.searchDrawer.cardVariant(card)).toBe(
         brand.data.single.variant,
       );
-      expect(await app.searchDrawer.cardPrice(card)).toBe(UNIT_PRICE);
+      expect(await app.searchDrawer.cardPrice(card)).toBe(
+        await singlePrice(page, 'Amarouge'),
+      );
       await expect(app.searchDrawer.cardComparePrice(card)).toHaveCount(
         Number(SHOW_COMPARE_AT),
       );
@@ -214,7 +217,9 @@ test.describe(`${brand.name} search`, () => {
         const card = await resultCard(app, term, name);
 
         if (card) {
-          expect(await app.searchDrawer.cardPrice(card)).toBe(UNIT_PRICE);
+          expect(await app.searchDrawer.cardPrice(card)).toBe(
+            await singlePrice(page, name),
+          );
         }
       });
     }
@@ -341,11 +346,15 @@ test.describe(`${brand.name} search`, () => {
   }) => {
     await skipIfSoldOut(page, 'monark', 'kama-noir');
     const app = createPages(page);
-    const total = expectedTotal([{ kind: 'single', quantity: 2 }]);
     const products = [
       { term: 'monark', name: 'Monark', handle: 'monark' },
       { term: 'kama', name: 'Kama Noir', handle: 'kama-noir' },
     ];
+    const prices: { price: number }[] = [];
+    for (const { handle } of products) {
+      prices.push({ price: await singlePrice(page, handle) });
+    }
+    const total = singlesTotal(...prices);
 
     await app.home.open();
 
@@ -365,7 +374,9 @@ test.describe(`${brand.name} search`, () => {
         }
 
         await expect(app.product.title).toHaveText(name);
-        expect(await app.product.currentPrice()).toBe(UNIT_PRICE);
+        expect(await app.product.currentPrice()).toBe(
+          await singlePrice(page, handle),
+        );
         await app.product.addToCart();
         await app.cartDrawer.waitUntilOpen();
         await app.cartDrawer.close();
@@ -538,7 +549,9 @@ test.describe(`${brand.name} search`, () => {
       await test.step(name || `Card ${index + 1}`, async () => {
         expect(name).not.toBe('');
         await expect(app.searchDrawer.cardImage(card)).toBeVisible();
-        expect(await app.searchDrawer.cardPrice(card), name).toBe(UNIT_PRICE);
+        expect(await app.searchDrawer.cardPrice(card), name).toBe(
+          await singlePrice(page, name),
+        );
       });
     }
   });

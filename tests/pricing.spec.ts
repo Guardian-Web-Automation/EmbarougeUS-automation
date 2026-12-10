@@ -10,17 +10,21 @@
  * drops the fraction of a cent, so two singles come to $59.50, not $59.48.
  *
  * Lumiora is sold out: where the sheet names it, Urban Oud (same price)
- * takes its place and the test title says so.
+ * takes its place and the test title says so. Any single or bottle sold
+ * out on live is swapped at run time for an in-stock one at the same price
+ * (a `substituted` note); only the combo still skips while sold out.
  *
  * The checkout cases stop on Shopify's checkout page: nothing is entered
  * there and no order is placed.
  *
  *   npx playwright test tests/pricing.spec.ts
  */
+import { Page } from '@playwright/test';
 import { brand } from '../src/brand.config';
-import { expect, skipIfSoldOut, test } from '../src/fixtures';
+import { expect, inStockSingles, skipIfSoldOut, test } from '../src/fixtures';
 import { App, createPages, escapeRegExp } from '../src/pages';
 import {
+  CartItem,
   CartItemKind,
   MULTI_BUY,
   TOLERANCE,
@@ -37,7 +41,8 @@ const TEN_PERCENT = /\b10\s?%/;
 type Cart = {
   /** Shown in the test title. */
   label: string;
-  singles?: { handle: string; quantity?: number }[];
+  /** `price`: the single's own live price, once resolved by inStock(). */
+  singles?: { handle: string; quantity?: number; price?: number }[];
   combo?: boolean;
   /** Bottles picked for a BYOB box, in order. */
   box?: string[];
@@ -95,11 +100,12 @@ const CARTS: Record<string, Cart> = {
 };
 
 /** The cart as utils/pricing.ts sees it. */
-function itemsOf(cart: Cart): { kind: CartItemKind; quantity: number }[] {
+function itemsOf(cart: Cart): CartItem[] {
   return [
     ...(cart.singles ?? []).map((single) => ({
       kind: 'single' as const,
       quantity: single.quantity ?? 1,
+      price: single.price,
     })),
     ...(cart.combo ? [{ kind: 'combo' as const, quantity: 1 }] : []),
     ...(cart.box
@@ -116,12 +122,32 @@ const money = (value: number) => `${brand.currencySymbol}${value.toFixed(2)}`;
 const near = (actual: number, expected: number) =>
   Math.abs(actual - expected) <= TOLERANCE + 1e-9;
 
-/** What `cart` needs in stock, for skipIfSoldOut(). */
-const stockFor = (cart: Cart) => [
-  ...(cart.singles ?? []).map((single) => single.handle),
-  ...(cart.combo ? ['combo'] : []),
-  ...(cart.box ?? []),
-];
+/**
+ * `cart` with sold-out singles and bottles swapped for in-stock ones, each
+ * single carrying its own live price. The combo is never swapped: while it
+ * is sold out the test skips.
+ */
+async function inStock(page: Page, cart: Cart): Promise<Cart> {
+  if (cart.combo) {
+    await skipIfSoldOut(page, 'combo');
+  }
+
+  const singles = await inStockSingles(
+    page,
+    ...(cart.singles ?? []).map((single) => single.handle),
+  );
+  const picks = await inStockSingles(page, ...(cart.box ?? []));
+
+  return {
+    ...cart,
+    singles: cart.singles?.map((single, index) => ({
+      ...single,
+      handle: singles[index].handle,
+      price: singles[index].price,
+    })),
+    box: cart.box && picks.map((pick) => pick.name),
+  };
+}
 
 /** Fills a fresh cart and leaves the drawer open on it. */
 async function buildCart(app: App, cart: Cart): Promise<void> {
@@ -188,37 +214,40 @@ async function checkout(app: App): Promise<number> {
 test.describe(`${brand.name} pricing and discounts`, () => {
   for (const id of ['POS_003', 'POS_006', 'POS_023', 'POS_024']) {
     const entry = CARTS[id];
-    const total = expectedTotal(itemsOf(entry));
 
-    test(`EMB_PRICE_${id} - ${entry.label}: Est. Total ${money(total)} @smoke`, async ({
+    test(`EMB_PRICE_${id} - ${entry.label}: Est. Total by the pricing rules @smoke`, async ({
       page,
     }) => {
-      await skipIfSoldOut(page, ...stockFor(entry));
+      const ready = await inStock(page, entry);
+      const total = expectedTotal(itemsOf(ready));
       const app = createPages(page);
-      await buildCart(app, entry);
+      await buildCart(app, ready);
       await expectTotal(app, total);
       await app.cartDrawer.waitUntilSettled();
     });
   }
 
-  test(`EMB_PRICE_POS_009 - combo alone: Est. Total ${money(expectedTotal(itemsOf(CARTS.POS_009)))} @sanity`, async ({
+  test(`EMB_PRICE_POS_009 - combo alone: Est. Total at the combo price @sanity`, async ({
     page,
   }) => {
-    await skipIfSoldOut(page, ...stockFor(CARTS.POS_009));
+    const ready = await inStock(page, CARTS.POS_009);
     const app = createPages(page);
-    await buildCart(app, CARTS.POS_009);
-    await expectTotal(app, expectedTotal(itemsOf(CARTS.POS_009)));
+    await buildCart(app, ready);
+    await expectTotal(app, expectedTotal(itemsOf(ready)));
     await app.cartDrawer.waitUntilSettled();
   });
 
   test(`EMB_PRICE_POS_013 - box of 2, then box of 3: one "${box.cartLine(2)}" / "${box.cartLine(3)}" line each @sanity`, async ({
     page,
   }) => {
-    await skipIfSoldOut(page, ...BOX);
+    const picks = (await inStock(page, CARTS.POS_013_BOX3)).box ?? [];
     const app = createPages(page);
 
     for (const id of ['POS_013_BOX2', 'POS_013_BOX3']) {
-      const entry = CARTS[id];
+      const entry = {
+        ...CARTS[id],
+        box: picks.slice(0, CARTS[id].box?.length),
+      };
       const line = box.cartLine(entry.box?.length ?? 0);
       const total = expectedTotal(itemsOf(entry));
 
@@ -227,7 +256,7 @@ test.describe(`${brand.name} pricing and discounts`, () => {
           await buildCart(app, entry);
         } else {
           await app.cartDrawer.close();
-          await app.buildYourBox.pick(BOX[2]);
+          await app.buildYourBox.pick(picks[2]);
           await app.header.openCart();
         }
 
@@ -244,9 +273,9 @@ test.describe(`${brand.name} pricing and discounts`, () => {
   test('EMB_PRICE_POS_016 - mixed cart: Subtotal − Discounts = Est. Total @sanity', async ({
     page,
   }) => {
-    await skipIfSoldOut(page, ...stockFor(CARTS.POS_016));
+    const ready = await inStock(page, CARTS.POS_016);
     const app = createPages(page);
-    await buildCart(app, CARTS.POS_016);
+    await buildCart(app, ready);
 
     const total = await settledTotal(app);
     const subtotal = await app.cartDrawer.summaryValue(
@@ -268,9 +297,9 @@ test.describe(`${brand.name} pricing and discounts`, () => {
     test(`EMB_PRICE_POS_019 - ${entry.label} (${id}): checkout charges the cart total @e2e`, async ({
       page,
     }) => {
-      await skipIfSoldOut(page, ...stockFor(entry));
+      const ready = await inStock(page, entry);
       const app = createPages(page);
-      await buildCart(app, entry);
+      await buildCart(app, ready);
       const cartTotal = await settledTotal(app);
 
       const charged = await checkout(app);
@@ -284,24 +313,24 @@ test.describe(`${brand.name} pricing and discounts`, () => {
     });
   }
 
-  test(`EMB_PRICE_POS_021 - Amarouge ×1: ${money(UNIT_PRICE)} and the bar asks for 1 more item @smoke`, async ({
+  test(`EMB_PRICE_POS_021 - Amarouge ×1: the single price and the bar asks for 1 more item @smoke`, async ({
     page,
   }) => {
-    await skipIfSoldOut(page, ...stockFor(CARTS.POS_021));
+    const ready = await inStock(page, CARTS.POS_021);
     const app = createPages(page);
-    await buildCart(app, CARTS.POS_021);
-    await expectTotal(app, expectedTotal(itemsOf(CARTS.POS_021)));
+    await buildCart(app, ready);
+    await expectTotal(app, expectedTotal(itemsOf(ready)));
     await expect(app.cartDrawer.rewardsLabel).toHaveText(cart.rewardLocked(1));
     await app.cartDrawer.waitUntilSettled();
   });
 
-  test(`EMB_PRICE_POS_022 - Amarouge ×2: ${money(expectedTotal(itemsOf(CARTS.POS_022)))} and the bar says ${MULTI_BUY.percentOff}% @smoke`, async ({
+  test(`EMB_PRICE_POS_022 - Amarouge ×2: ${MULTI_BUY.percentOff}% off each and the bar says ${MULTI_BUY.percentOff}% @smoke`, async ({
     page,
   }) => {
-    await skipIfSoldOut(page, ...stockFor(CARTS.POS_022));
+    const ready = await inStock(page, CARTS.POS_022);
     const app = createPages(page);
-    await buildCart(app, CARTS.POS_022);
-    await expectTotal(app, expectedTotal(itemsOf(CARTS.POS_022)));
+    await buildCart(app, ready);
+    await expectTotal(app, expectedTotal(itemsOf(ready)));
     await expect(app.cartDrawer.rewardsLabel).toHaveText(cart.rewardUnlocked);
     await expect(app.cartDrawer.rewardsLabel).toContainText(
       `${MULTI_BUY.percentOff}%`,
@@ -309,7 +338,7 @@ test.describe(`${brand.name} pricing and discounts`, () => {
     await app.cartDrawer.waitUntilSettled();
   });
 
-  test(`EMB_PRICE_BND_025 - Amarouge ×2 then − once: ${money(UNIT_PRICE)} and the offer is removed @sanity`, async ({
+  test(`EMB_PRICE_BND_025 - Amarouge ×2 then − once: the single price and the offer is removed @sanity`, async ({
     page,
   }) => {
     await skipIfSoldOut(page, 'amarouge');
@@ -330,14 +359,22 @@ test.describe(`${brand.name} pricing and discounts`, () => {
     page,
   }) => {
     const entry = CARTS.POS_003;
-    await skipIfSoldOut(page, ...stockFor(entry));
+    const ready = await inStock(page, entry);
     const app = createPages(page);
-    await buildCart(app, entry);
-    const fifteen = 2 * UNIT_PRICE - expectedTotal(itemsOf(entry));
-    const ten = (2 * Math.floor(UNIT_PRICE * 10)) / 100;
+    await buildCart(app, ready);
+    const prices = (ready.singles ?? []).map(
+      (single) => single.price ?? UNIT_PRICE,
+    );
+    const total = expectedTotal(itemsOf(ready));
+    const fifteen = prices.reduce((sum, price) => sum + price, 0) - total;
+    const ten =
+      prices.reduce(
+        (sum, price) => sum + Math.floor(Math.round(price * 100) / 10),
+        0,
+      ) / 100;
 
     await test.step(`Cart: Discounts ${money(fifteen)}, no "10%"`, async () => {
-      await expectTotal(app, expectedTotal(itemsOf(entry)));
+      await expectTotal(app, total);
       await expect(app.cartDrawer.rewardsLabel).toHaveText(cart.rewardUnlocked);
       await expect(app.cartDrawer.root).not.toContainText(TEN_PERCENT);
       const discounts = await app.cartDrawer.summaryValue(
@@ -369,14 +406,13 @@ test.describe(`${brand.name} pricing and discounts`, () => {
 
   for (const id of ['NEG_028', 'NEG_029']) {
     const entry = CARTS[id];
-    const total = expectedTotal(itemsOf(entry));
-
-    test(`EMB_PRICE_${id} - ${entry.label}: Est. Total ${money(total)}, ${MULTI_BUY.percentOff}% off the singles only @sanity`, async ({
+    test(`EMB_PRICE_${id} - ${entry.label}: Est. Total by the pricing rules, ${MULTI_BUY.percentOff}% off the singles only @sanity`, async ({
       page,
     }) => {
-      await skipIfSoldOut(page, ...stockFor(entry));
+      const ready = await inStock(page, entry);
+      const total = expectedTotal(itemsOf(ready));
       const app = createPages(page);
-      await buildCart(app, entry);
+      await buildCart(app, ready);
       await expectTotal(app, total);
       await app.cartDrawer.waitUntilSettled();
     });
@@ -402,14 +438,13 @@ test.describe(`${brand.name} pricing and discounts`, () => {
       },
     ],
   ] as [string, Cart][]) {
-    const expected = expectedTotal(itemsOf(entry));
-
-    test(`EMB_PRICE_${id} - ${entry.label} > CHECKOUT at ${money(expected)} @e2e`, async ({
+    test(`EMB_PRICE_${id} - ${entry.label} > CHECKOUT at the expected total @e2e`, async ({
       page,
     }) => {
-      await skipIfSoldOut(page, ...stockFor(entry));
+      const ready = await inStock(page, entry);
+      const expected = expectedTotal(itemsOf(ready));
       const app = createPages(page);
-      await buildCart(app, entry);
+      await buildCart(app, ready);
 
       await test.step(`Cart: Est. Total ${money(expected)}`, async () => {
         await expectTotal(app, expected);

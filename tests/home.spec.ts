@@ -18,7 +18,7 @@
  */
 import { APIRequestContext, Locator, Page } from '@playwright/test';
 import { brand } from '../src/brand.config';
-import { expect, skipAsSoldOut, test } from '../src/fixtures';
+import { expect, singlePrice, skipAsSoldOut, test } from '../src/fixtures';
 import {
   App,
   ProductCard,
@@ -30,8 +30,7 @@ import {
   MULTI_BUY,
   SHOW_COMPARE_AT,
   TOLERANCE,
-  UNIT_PRICE,
-  expectedTotal,
+  singlesTotal,
 } from '../utils/pricing';
 
 const home = brand.data.home;
@@ -290,7 +289,9 @@ test.describe(`${brand.name} home page`, () => {
         const name = await card.nameText();
         await expect(card.image).toBeVisible();
         expect(name).not.toBe('');
-        expect(await card.priceValue(), name).toBe(UNIT_PRICE);
+        expect(await card.priceValue(), name).toBe(
+          await singlePrice(page, await card.handleText()),
+        );
         await expectCompareAtAsConfigured(card);
         await expect(card.addButton).toBeVisible();
         expect(await card.addButtonText()).toMatch(
@@ -330,22 +331,39 @@ test.describe(`${brand.name} home page`, () => {
     }
   });
 
-  test('EMB_HOME_POS_015 - home Shop All section lists single perfumes only @sanity', async ({
+  test('EMB_HOME_POS_015 - home Shop All section lists live products @sanity', async ({
     page,
   }) => {
+    // Bundles such as The Sovereign Duo are allowed here (decision B).
     const app = createPages(page);
     await app.home.open();
     await app.home.shopAll.scrollIntoViewIfNeeded();
 
     const cards = await app.home.cardsIn(app.home.shopAll);
     expect(cards.length).toBeGreaterThan(0);
+    const listed: { name: string; handle: string }[] = [];
 
     for (const card of cards) {
       const name = await card.nameText();
       const handle = await card.handleText();
-      expect(SINGLES.has(handle), `${name} (${handle}) is a single`).toBe(true);
-      expect(`${handle} ${name}`).not.toMatch(brand.data.comboPattern);
-      expect(await card.priceValue(), name).toBe(UNIT_PRICE);
+      expect(name, 'card name').not.toBe('');
+      expect(handle, `${name} links to a product`).not.toBe('');
+      expect(await card.priceValue(), name).toBe(
+        await singlePrice(page, handle),
+      );
+      listed.push({ name, handle });
+    }
+
+    for (const { name, handle } of listed) {
+      await test.step(`${name} opens its product page`, async () => {
+        expect(
+          await loadStatus(
+            page,
+            new URL(`/products/${handle}`, brand.baseUrl).toString(),
+          ),
+        ).toBe(200);
+        await expect(app.product.title).toHaveText(name, { ignoreCase: true });
+      });
     }
   });
 
@@ -383,7 +401,6 @@ test.describe(`${brand.name} home page`, () => {
   }) => {
     const app = createPages(page);
     const quantity = 2;
-    const total = expectedTotal([{ kind: 'single', quantity }]);
 
     await app.home.open();
 
@@ -396,9 +413,11 @@ test.describe(`${brand.name} home page`, () => {
     const card = await app.home.firstAddableCard(app.home.bestsellers);
     const name = await card.nameText();
     const handle = await card.handleText();
+    const price = await singlePrice(page, handle);
+    const total = singlesTotal({ price, quantity });
 
-    await test.step(`The ${name} card shows the configured price`, async () => {
-      expect(await card.priceValue()).toBe(UNIT_PRICE);
+    await test.step(`The ${name} card shows its own price`, async () => {
+      expect(await card.priceValue()).toBe(price);
     });
 
     await test.step(`Tap ${name}`, async () => {
@@ -408,7 +427,7 @@ test.describe(`${brand.name} home page`, () => {
 
     await test.step('Product page shows the same product and price', async () => {
       await expect(app.product.title).toHaveText(name);
-      expect(await app.product.currentPrice()).toBe(UNIT_PRICE);
+      expect(await app.product.currentPrice()).toBe(price);
       await expect(app.product.comparePrice).toHaveCount(
         Number(SHOW_COMPARE_AT),
       );
@@ -806,7 +825,9 @@ test.describe(`${brand.name} home page`, () => {
     await test.step('Bestsellers and Shop All cards', async () => {
       for (const card of await app.home.homeCards()) {
         const name = await card.nameText();
-        expect(await card.priceValue(), name).toBe(UNIT_PRICE);
+        expect(await card.priceValue(), name).toBe(
+          await singlePrice(page, await card.handleText()),
+        );
         await expectCompareAtAsConfigured(card);
         prices.set(await card.handleText(), await card.priceValue());
       }
@@ -815,7 +836,9 @@ test.describe(`${brand.name} home page`, () => {
     await test.step('Summer Collection cards', async () => {
       for (const slide of await app.home.summerSlides.all()) {
         const name = await app.home.summerName(slide);
-        expect(await app.home.summerPrice(slide), name).toBe(UNIT_PRICE);
+        expect(await app.home.summerPrice(slide), name).toBe(
+          await singlePrice(page, await app.home.summerHandle(slide)),
+        );
         await expect(app.home.summerComparePrice(slide)).toHaveCount(
           Number(SHOW_COMPARE_AT),
         );
@@ -906,7 +929,6 @@ test.describe(`${brand.name} home page`, () => {
     page,
   }) => {
     const app = createPages(page);
-    const total = expectedTotal([{ kind: 'single', quantity: 2 }]);
     const added: string[] = [];
 
     await app.home.open();
@@ -947,6 +969,14 @@ test.describe(`${brand.name} home page`, () => {
       await app.cartDrawer.waitUntilOpen();
       await expect(app.cartDrawer.lines).toHaveCount(2);
     });
+
+    const prices: { price: number }[] = [];
+
+    for (const handle of added) {
+      prices.push({ price: await singlePrice(page, handle) });
+    }
+
+    const total = singlesTotal(...prices);
 
     await test.step(`Cart holds both, with ${MULTI_BUY.percentOff}% off: ${total}`, async () => {
       await expect(app.cartDrawer.lines).toHaveCount(2);
