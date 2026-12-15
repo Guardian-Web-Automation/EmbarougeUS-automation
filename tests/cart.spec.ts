@@ -15,12 +15,14 @@
  *
  *   npx playwright test tests/cart.spec.ts
  */
+import { Page } from '@playwright/test';
 import { brand } from '../src/brand.config';
 import {
   boxContents,
   expect,
   expectBoxSizes,
   inStockSingles,
+  isSoldOut,
   singlePrice,
   skipAsSoldOut,
   skipIfSoldOut,
@@ -74,10 +76,14 @@ async function expectReward(app: App, singlesIn: number): Promise<void> {
 }
 
 /**
- * The first recommended single the drawer lets you add. Skips the test when
- * every one offered is sold out.
+ * The first recommended single that is in stock on live and that the
+ * drawer lets you add. Skips the test when every one offered is sold out.
  */
-async function recommendedSingle(app: App, prefer?: string): Promise<string> {
+async function recommendedSingle(
+  app: App,
+  page: Page,
+  prefer?: string,
+): Promise<string> {
   const offered = (await app.cartDrawer.suggestions()).filter(
     (item) =>
       SINGLES.has(item.handle) && !brand.data.comboPattern.test(item.handle),
@@ -88,9 +94,10 @@ async function recommendedSingle(app: App, prefer?: string): Promise<string> {
     ...offered,
   ]) {
     if (
-      await app.cartDrawer.root
+      !(await isSoldOut(page, item.handle)) &&
+      (await app.cartDrawer.root
         .locator(`${sel.suggestionAdd}[aria-label="Add ${item.name} to bag"]`)
-        .isEnabled()
+        .isEnabled())
     ) {
       return item.name;
     }
@@ -362,7 +369,7 @@ test.describe(`${brand.name} cart drawer`, () => {
     await skipIfSoldOut(page, AMAROUGE);
     const app = createPages(page);
     await app.product.addProduct(AMAROUGE);
-    const pick = await recommendedSingle(app, UPSELL);
+    const pick = await recommendedSingle(app, page, UPSELL);
 
     if (pick !== UPSELL) {
       test.info().annotations.push({
@@ -518,7 +525,7 @@ test.describe(`${brand.name} cart drawer`, () => {
     await app.product.addProduct(AMAROUGE);
 
     const total = await test.step('Add a recommended single', async () => {
-      const pick = await recommendedSingle(app);
+      const pick = await recommendedSingle(app, page);
       await app.cartDrawer.addSuggestion(pick);
       const sum = singlesTotal(
         { price: UNIT_PRICE },

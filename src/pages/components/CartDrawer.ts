@@ -98,11 +98,18 @@ export class CartDrawer extends BasePage {
   }
 
   /** Taps "Add <name> to bag" and waits for its line. */
+  /**
+   * Adds a recommendation and waits for the cart to settle on it: a line
+   * shown at once can still be dropped when the add does not go through.
+   */
   async addSuggestion(name: string): Promise<void> {
+    const before = await this.lines.count();
     await this.root
       .locator(`${sel.suggestionAdd}[aria-label="Add ${name} to bag"]`)
       .click();
+    await this.waitUntilSettled();
     await expect(this.lineFor(name)).toBeVisible();
+    await expect(this.lines).toHaveCount(before + 1);
   }
 
   /** The line for a product, by name. */

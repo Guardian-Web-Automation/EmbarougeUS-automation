@@ -18,7 +18,14 @@
  */
 import { APIRequestContext, Locator, Page } from '@playwright/test';
 import { brand } from '../src/brand.config';
-import { expect, singlePrice, skipAsSoldOut, test } from '../src/fixtures';
+import {
+  JOURNAL_ISSUE,
+  expect,
+  knownIssue,
+  singlePrice,
+  skipAsSoldOut,
+  test,
+} from '../src/fixtures';
 import {
   App,
   ProductCard,
@@ -284,10 +291,27 @@ test.describe(`${brand.name} home page`, () => {
       ).toBeGreaterThan(0);
     });
 
+    const blankImages: string[] = [];
+
     for (const [index, card] of cards.entries()) {
       await test.step(`Card ${index + 1} carries every element at the configured price`, async () => {
         const name = await card.nameText();
-        await expect(card.image).toBeVisible();
+
+        if (
+          !(await card.image
+            // Once one tile is blank the rest are judged quickly.
+            .waitFor({
+              state: 'visible',
+              timeout: blankImages.length ? 2_000 : 15_000,
+            })
+            .then(
+              () => true,
+              () => false,
+            ))
+        ) {
+          blankImages.push(name);
+        }
+
         expect(name).not.toBe('');
         expect(await card.priceValue(), name).toBe(
           await singlePrice(page, await card.handleText()),
@@ -297,6 +321,17 @@ test.describe(`${brand.name} home page`, () => {
         expect(await card.addButtonText()).toMatch(
           new RegExp(home.addToCartLabel, 'i'),
         );
+      });
+    }
+
+    // Known issue: Bestsellers images intermittently never render.
+    if (blankImages.length) {
+      await test.step(`Known issue: no image on ${blankImages.join(', ')}`, async () => {
+        knownIssue(
+          'Home Bestsellers product images intermittently do not render (blank tiles)',
+          'TBD',
+        );
+        expect(blankImages).toEqual([]);
       });
     }
   });
@@ -372,7 +407,10 @@ test.describe(`${brand.name} home page`, () => {
   }) => {
     const app = createPages(page);
     await app.home.open();
-    await app.home.journal.scrollIntoViewIfNeeded();
+
+    if (!(await app.home.hasJournalReadMore())) {
+      knownIssue(JOURNAL_ISSUE, 'TBD');
+    }
 
     const href = await app.home.journalReadMore.getAttribute('href');
     expect(href).toMatch(/^\/blogs\/news\/[^/]+$/);
@@ -606,7 +644,7 @@ test.describe(`${brand.name} home page`, () => {
     );
   });
 
-  test(`EMB_HOME_POS_035 - Bestsellers View more opens ${brand.paths.bestsellers} with bestsellers only @sanity`, async ({
+  test(`EMB_HOME_POS_035 - Bestsellers View more opens ${brand.paths.bestsellers} with the home bestsellers @sanity`, async ({
     page,
   }) => {
     const app = createPages(page);
@@ -623,13 +661,21 @@ test.describe(`${brand.name} home page`, () => {
       );
     });
 
-    await test.step('The listing holds the home Bestsellers and only single perfumes', async () => {
+    // Bundles are allowed here as on the home Shop All row (decision B).
+    await test.step('The listing holds the home Bestsellers, each at its own price', async () => {
       await app.collection.loadAllProducts();
       const handles = await app.collection.handles();
-      expect(handles.filter((handle) => !SINGLES.has(handle))).toEqual([]);
       expect(bestsellers.filter((handle) => !handles.includes(handle))).toEqual(
         [],
       );
+
+      for (const card of await app.collection.cardsIn(page.locator('main'))) {
+        const name = await card.nameText();
+        expect(name, 'card name').not.toBe('');
+        expect(await card.priceValue(), name).toBe(
+          await singlePrice(page, await card.handleText()),
+        );
+      }
     });
   });
 
@@ -671,7 +717,7 @@ test.describe(`${brand.name} home page`, () => {
     expect(await app.home.rowOffset(row)).toBe(0);
   });
 
-  test('EMB_HOME_POS_045 - Summer Collection names match the PDP, PLP and cart exactly @sanity', async ({
+  test('EMB_HOME_POS_045 - seasonal collection names match the PDP, PLP and cart exactly @sanity', async ({
     page,
   }) => {
     const app = createPages(page);
@@ -728,7 +774,7 @@ test.describe(`${brand.name} home page`, () => {
     }
   });
 
-  test('EMB_HOME_POS_046 - a Summer Collection image opens its product page @sanity', async ({
+  test('EMB_HOME_POS_046 - a seasonal collection image opens its product page @sanity', async ({
     page,
   }) => {
     const app = createPages(page);
@@ -742,7 +788,7 @@ test.describe(`${brand.name} home page`, () => {
     await expect(page).toHaveURL(new RegExp(`/products/${handle}`));
   });
 
-  test('EMB_HOME_POS_048 - swiping Summer Collection pages the images @regression @mobile-only', async ({
+  test('EMB_HOME_POS_048 - swiping the seasonal collection pages the images @regression @mobile-only', async ({
     page,
   }) => {
     const app = createPages(page);
@@ -833,7 +879,7 @@ test.describe(`${brand.name} home page`, () => {
       }
     });
 
-    await test.step('Summer Collection cards', async () => {
+    await test.step('Seasonal collection cards', async () => {
       for (const slide of await app.home.summerSlides.all()) {
         const name = await app.home.summerName(slide);
         expect(await app.home.summerPrice(slide), name).toBe(

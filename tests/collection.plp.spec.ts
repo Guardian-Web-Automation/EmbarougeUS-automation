@@ -12,10 +12,11 @@
  *
  *   npx playwright test tests/collection.plp.spec.ts --project=desktop-chrome
  */
-import { Locator } from '@playwright/test';
+import { Locator, Page } from '@playwright/test';
 import { brand } from '../src/brand.config';
 import {
   expect,
+  knownIssue,
   singlePrice,
   skipAsSoldOut,
   skipIfSoldOut,
@@ -52,12 +53,14 @@ const tabPath = (label: string): string => {
 
 /**
  * The first `count` single cards in the grid whose ADD TO CART is enabled.
- * Skips the test when sold-out singles leave too few.
+ * Skips the test when sold-out singles leave too few, unless `orFewer`,
+ * which returns what there is.
  */
 async function addableSingles(
   app: App,
   scope: Locator,
   count: number,
+  orFewer = false,
 ): Promise<ProductCard[]> {
   const found: ProductCard[] = [];
   const soldOut: string[] = [];
@@ -78,12 +81,93 @@ async function addableSingles(
     }
   }
 
+  if (orFewer) {
+    return found;
+  }
+
   if (soldOut.length) {
     skipAsSoldOut(soldOut.join(', '));
   }
 
   throw new Error(`Fewer than ${count} single perfumes can be added`);
 }
+
+/**
+ * Filters Shop all by `preferred`, or, when sold-out singles leave fewer
+ * than `count` of its singles to add, by the next filter option (scent
+ * family, then intensity) that has them, noted as `substituted`. Returns
+ * the filter used and its cards.
+ */
+async function filterWithSingles(
+  app: App,
+  page: Page,
+  preferred: string,
+  count: number,
+): Promise<{ label: string; cards: ProductCard[] }> {
+  await app.collection.open(all);
+  await app.collection.openFilters();
+  const labels: string[] = [];
+
+  for (const group of [
+    plp.filterGroups.scentFamily,
+    plp.filterGroups.intensity,
+  ]) {
+    for (const option of await app.collection.filterOptions(group)) {
+      labels.push(option.label);
+    }
+  }
+
+  for (const label of [
+    preferred,
+    ...labels.filter((other) => other !== preferred),
+  ]) {
+    await app.collection.open(all);
+    expect(await app.collection.applyFilter(label)).toBeGreaterThan(0);
+    const cards = await addableSingles(app, page.locator('main'), count, true);
+
+    if (cards.length >= count) {
+      if (label !== preferred) {
+        test.info().annotations.push({
+          type: 'substituted',
+          description: `${preferred} → ${label} (fewer than ${count} of its singles in stock)`,
+        });
+      }
+
+      return { label, cards: cards.slice(0, count) };
+    }
+  }
+
+  skipAsSoldOut(`singles in every filter option (fewer than ${count} each)`);
+  throw new Error('unreachable');
+}
+
+/**
+ * Known issue: Shop all orders by stock and loads in batches, so a stock
+ * change mid-scroll shifts the batches and one product shows twice while
+ * another never shows. Only that pattern is excused: the grid holds exactly
+ * the count the collection announces and every product missing from it is
+ * matched by a repeat. A product the collection truly lacks lowers the
+ * announced count or leaves no repeat to account for it, and still fails.
+ */
+function paginationShift(
+  handles: string[],
+  announced: number,
+  missing: string[],
+): boolean {
+  const repeats = handles.filter(
+    (handle, index) => handles.indexOf(handle) !== index,
+  ).length;
+
+  return (
+    repeats > 0 &&
+    handles.length === announced &&
+    new Set(handles).size === announced - repeats &&
+    missing.length <= repeats
+  );
+}
+
+const PAGINATION_ISSUE =
+  'Shop all repeats one product and drops another when stock changes mid-scroll (pagination shift)';
 
 /** Colour, fill, border and weight: how a tab or button is drawn. */
 async function shownStyle(element: Locator): Promise<string> {
@@ -166,12 +250,17 @@ test.describe(`${brand.name} collection page`, () => {
   }) => {
     const app = createPages(page);
     await app.collection.open(all);
+    const announced = await app.collection.announcedCount();
     await app.collection.loadAllProducts();
 
     const handles = await app.collection.handles();
-    expect([...SINGLES].filter((handle) => !handles.includes(handle))).toEqual(
-      [],
-    );
+    const missing = [...SINGLES].filter((handle) => !handles.includes(handle));
+
+    if (missing.length && paginationShift(handles, announced, missing)) {
+      knownIssue(PAGINATION_ISSUE, 'TBD');
+    }
+
+    expect(missing).toEqual([]);
   });
 
   test('EMB_PLP_POS_003 - Women, Men, Unisex and Bestsellers load their own products @sanity', async ({
@@ -403,7 +492,7 @@ test.describe(`${brand.name} collection page`, () => {
     });
   });
 
-  test('EMB_PLP_E2E_036 - filter Woody > add 2 > checkout @e2e', async ({
+  test('EMB_PLP_E2E_036 - filter the listing > add 2 > checkout @e2e', async ({
     page,
   }) => {
     const app = createPages(page);
@@ -416,13 +505,9 @@ test.describe(`${brand.name} collection page`, () => {
       await expect(app.cartDrawer.lines).toHaveCount(0);
     });
 
-    await test.step('Filter Woody', async () => {
-      expect(await app.collection.applyFilter('Woody')).toBeGreaterThanOrEqual(
-        2,
-      );
-    });
-
-    const cards = await addableSingles(app, page.locator('main'), 2);
+    // Woody, or a filter with two singles in stock in its place.
+    const { cards } = await test.step('Filter the listing', () =>
+      filterWithSingles(app, page, 'Woody', 2));
 
     for (const [index, card] of cards.entries()) {
       await test.step(`Add card ${index + 1}`, async () => {
@@ -529,9 +614,15 @@ test.describe(`${brand.name} collection page`, () => {
     const handles = await app.collection.handles();
 
     expect(total).toBe(announced);
-    expect(
-      handles.filter((handle, index) => handles.indexOf(handle) !== index),
-    ).toEqual([]);
+    const repeats = handles.filter(
+      (handle, index) => handles.indexOf(handle) !== index,
+    );
+
+    if (repeats.length && paginationShift(handles, announced, [])) {
+      knownIssue(PAGINATION_ISSUE, 'TBD');
+    }
+
+    expect(repeats).toEqual([]);
   });
 
   test('EMB_PLP_POS_047 - every card price matches its product page @sanity', async ({

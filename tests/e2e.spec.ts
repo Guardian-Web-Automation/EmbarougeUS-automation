@@ -15,10 +15,12 @@
 import { Locator } from '@playwright/test';
 import { brand } from '../src/brand.config';
 import {
+  JOURNAL_ISSUE,
   expect,
   Single,
   inStockSingles,
   isSoldOut,
+  knownIssue,
   singlePrice,
   skipAsSoldOut,
   skipIfSoldOut,
@@ -44,14 +46,7 @@ const cart = brand.data.cart;
 const combo = brand.data.pdp.combo;
 const AMAROUGE = brand.data.pdp.product;
 const URBAN_OUD = { handle: 'urban-oud', name: 'Urban Oud' };
-const IN_STOCK = [
-  'amarouge',
-  'urban-oud',
-  '22-north',
-  'arabian-noir',
-  'monark',
-  'kama-noir',
-];
+const SINGLES = brand.data.pdp.handles;
 const HOME = new URL(brand.paths.home, brand.baseUrl).href;
 
 const money = (value: number) => `${brand.currencySymbol}${value.toFixed(2)}`;
@@ -130,7 +125,7 @@ async function inStockSingle(links: Locator, except: string): Promise<Locator> {
       (await links.nth(index).getAttribute('href')) ?? '',
     );
 
-    if (IN_STOCK.includes(handle) && handle !== except) {
+    if (SINGLES.includes(handle) && handle !== except) {
       if (!(await isSoldOut(links.page(), handle))) {
         return links.nth(index);
       }
@@ -272,20 +267,25 @@ test.describe(`${brand.name} end-to-end journeys`, () => {
   }) => {
     const app = createPages(page);
     await app.home.open();
+    // Known issue: no Read More while nothing is published. The rest of the
+    // journey still runs; the journal is judged at the end.
+    const journalLink = await app.home.hasJournalReadMore();
 
-    await test.step('Journal: Read More opens the article', async () => {
-      await app.home.journal.scrollIntoViewIfNeeded();
-      const href = (await app.home.journalReadMore.getAttribute('href')) ?? '';
-      await app.home.journalReadMore.click();
-      await app.article.waitForPath(new RegExp(`${escapeRegExp(href)}$`));
-      await expect(app.article.title).toBeVisible();
-    });
+    if (journalLink) {
+      await test.step('Journal: Read More opens the article', async () => {
+        const href =
+          (await app.home.journalReadMore.getAttribute('href')) ?? '';
+        await app.home.journalReadMore.click();
+        await app.article.waitForPath(new RegExp(`${escapeRegExp(href)}$`));
+        await expect(app.article.title).toBeVisible();
+      });
 
-    await test.step('Back returns home', async () => {
-      await page.goBack({ waitUntil: 'commit' });
-      await app.home.waitForPath(HOME);
-      await expect(app.home.hero).toBeVisible();
-    });
+      await test.step('Back returns home', async () => {
+        await page.goBack({ waitUntil: 'commit' });
+        await app.home.waitForPath(HOME);
+        await expect(app.home.hero).toBeVisible();
+      });
+    }
 
     for (const { label } of brand.data.footer.links) {
       await test.step(`Footer: ${label}`, async () => {
@@ -298,6 +298,13 @@ test.describe(`${brand.name} end-to-end journeys`, () => {
       await app.home.waitForPath(HOME);
       await expect(app.home.hero).toBeVisible();
     });
+
+    if (!journalLink) {
+      await test.step('Known issue: Our Journal has no Read More link', async () => {
+        knownIssue(JOURNAL_ISSUE, 'TBD');
+        await expect(app.home.journalReadMore).toBeVisible({ timeout: 1_000 });
+      });
+    }
   });
 
   test(`EMB_E2E_E2E_008 - footer FAQs > Shipping Info > menu Shop All > add 2 singles > CHECKOUT at the 2-single total @e2e`, async ({

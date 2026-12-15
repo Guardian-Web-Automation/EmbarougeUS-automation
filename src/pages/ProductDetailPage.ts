@@ -104,6 +104,15 @@ export class ProductDetailPage extends BasePage {
   }
 
   async setQuantity(quantity: number): Promise<void> {
+    // A tap on the stepper before React has bound it is lost.
+    await expect
+      .poll(() =>
+        this.increaseQuantity.evaluate((button) =>
+          Object.keys(button).some((key) => key.startsWith('__reactProps$')),
+        ),
+      )
+      .toBe(true);
+
     while ((await this.quantity()) < quantity) {
       const next = (await this.quantity()) + 1;
       await this.increaseQuantity.click();

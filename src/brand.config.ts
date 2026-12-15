@@ -484,7 +484,8 @@ const embarougeUs: BrandConfig = {
         bestsellers: 'Bestsellers',
         whyUs: 'Why Us',
         shopByCategory: 'Shop By Category',
-        summerCollection: 'Summer Collection',
+        // Seasonal title: Summer Collection until December 2026.
+        summerCollection: 'Holiday Collection',
         shopAll: 'Shop All',
         testimonials: 'Testimonials',
         journal: 'Our Journal',

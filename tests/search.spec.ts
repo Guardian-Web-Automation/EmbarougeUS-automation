@@ -16,7 +16,7 @@
  */
 import { Locator } from '@playwright/test';
 import { brand } from '../src/brand.config';
-import { expect, singlePrice, skipIfSoldOut, test } from '../src/fixtures';
+import { expect, inStockSingles, singlePrice, test } from '../src/fixtures';
 import { App, createPages, escapeRegExp } from '../src/pages';
 import {
   MULTI_BUY,
@@ -341,20 +341,21 @@ test.describe(`${brand.name} search`, () => {
     );
   });
 
-  test('EMB_SRCH_E2E_041 - search > add Monark and Kama Noir > checkout @e2e', async ({
+  test('EMB_SRCH_E2E_041 - search > add two singles > checkout @e2e', async ({
     page,
   }) => {
-    await skipIfSoldOut(page, 'monark', 'kama-noir');
+    // Monark and Kama Noir, or in-stock singles in their place; each is
+    // searched by the first word of its handle, e.g. "kama".
+    const products = (await inStockSingles(page, 'monark', 'kama-noir')).map(
+      ({ handle, name, price }) => ({
+        term: handle.split('-')[0],
+        name,
+        handle,
+        price,
+      }),
+    );
     const app = createPages(page);
-    const products = [
-      { term: 'monark', name: 'Monark', handle: 'monark' },
-      { term: 'kama', name: 'Kama Noir', handle: 'kama-noir' },
-    ];
-    const prices: { price: number }[] = [];
-    for (const { handle } of products) {
-      prices.push({ price: await singlePrice(page, handle) });
-    }
-    const total = singlesTotal(...prices);
+    const total = singlesTotal(...products);
 
     await app.home.open();
 

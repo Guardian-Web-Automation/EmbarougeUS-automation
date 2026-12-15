@@ -41,6 +41,18 @@ export class HomePage extends ProductListPage {
     .filter({ visible: true })
     .first();
 
+  /** Whether Our Journal, once shown, offers a Read More link. */
+  async hasJournalReadMore(): Promise<boolean> {
+    await this.journal.scrollIntoViewIfNeeded();
+    await expect(this.journal).toBeVisible();
+    return this.journalReadMore
+      .waitFor({ state: 'visible', timeout: 5_000 })
+      .then(
+        () => true,
+        () => false,
+      );
+  }
+
   readonly footer = this.page.locator(brand.selectors.footer.root).first();
 
   async open(): Promise<this> {

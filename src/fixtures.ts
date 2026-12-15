@@ -2,16 +2,18 @@
  * The `test` every spec imports. Each test still gets its own browser
  * context; on top of that every test is held to two guardrails:
  *
- * - Checkout guard: any POST to a Shopify checkout URL is aborted, so no
- *   order can ever be submitted. GETs pass, so the checkout page still
- *   opens and its order summary can be read.
+ * - Checkout guard: every POST to a Shopify checkout URL is aborted, so no
+ *   order can ever be submitted, except Shopify's Proposal query, which
+ *   only works out the order summary (its Total). GETs pass, so the
+ *   checkout page still opens and its order summary can be read.
  * - Cart cleanup: a test that added to the cart empties it again through
  *   the cart drawer once it is done.
  *
  * Tests that check for errors take `consoleErrors`: the page errors and
  * console errors the test raised, minus the noise accepted as not a bug.
  */
-import { test as base, expect, Page } from '@playwright/test';
+import { gunzipSync } from 'node:zlib';
+import { test as base, expect, Page, Request } from '@playwright/test';
 import {
   BASELINE,
   CartItemKind,
@@ -54,9 +56,57 @@ const ACCEPTED_ERRORS = [
   /^(Loading the image '|Refused to load )https:\/\/connect\.facebook\.net\/\/?log\/error\?p=pixel&\S*?\be=(Invalid%20parameter%20format%20for%20currency|Error%3A%20%5BSmartSetup%5D%20Rule%20processing%20issues)\S*'? (violates the following Content Security Policy directive: "img-src |because it does not appear in the img-src directive of the Content Security Policy)/,
   /^\[(Meta|Facebook) Pixel\] - .*(Invalid parameter format for currency|\[SmartSetup\] Rule processing issues)/,
   /^Failed to fetch manifest patches TypeError: Load failed$/,
-  /\/\/embarouge\.com\/__manifest\?\S* due to access control checks\.$/,
+  /\/embarouge\.com\/__manifest\?\S* due to access control checks\.$/,
   /^(Refused to connect to |Connecting to ')https:\/\/a6\.pinterest\.com\/pcv\/v1\/[^\s']*'? (because it does not appear in the connect-src directive of the Content Security Policy\.$|violates the following Content Security Policy directive: "connect-src )/,
 ];
+
+/** The only checkout endpoint a POST may reach, and only as Proposal. */
+const PROPOSAL_PATH = '/checkouts/internal/graphql/persisted';
+
+/**
+ * Whether `request` is Shopify's Proposal query and nothing else: the exact
+ * path, one operationName in the URL equal to Proposal, and a JSON body
+ * (sent gzip-compressed) naming the same operation. Proposal works out the
+ * order summary; placing an order is another operation
+ * (SubmitForCompletion) and stays blocked, as does any body that cannot be
+ * read.
+ */
+async function isProposal(request: Request): Promise<boolean> {
+  const url = new URL(request.url());
+
+  if (
+    url.pathname !== PROPOSAL_PATH ||
+    url.searchParams.getAll('operationName').join('|') !== 'Proposal'
+  ) {
+    return false;
+  }
+
+  try {
+    const raw = request.postDataBuffer();
+
+    if (!raw) {
+      return false;
+    }
+
+    const encoding = (await request.allHeaders())['content-encoding'] ?? '';
+    const text = (
+      encoding === 'gzip' ? gunzipSync(raw) : encoding === '' ? raw : null
+    )?.toString('utf8');
+
+    if (text === undefined) {
+      return false;
+    }
+
+    const body: unknown = JSON.parse(text);
+    return (
+      typeof body === 'object' &&
+      body !== null &&
+      (body as { operationName?: unknown }).operationName === 'Proposal'
+    );
+  } catch {
+    return false;
+  }
+}
 
 export const test = base.extend<Guardrails>({
   livePrices: [
@@ -90,7 +140,10 @@ export const test = base.extend<Guardrails>({
       const blocked: string[] = [];
 
       await context.route(brand.selectors.checkout.url, async (route) => {
-        if (route.request().method() === 'POST') {
+        if (
+          route.request().method() === 'POST' &&
+          !(await isProposal(route.request()))
+        ) {
           blocked.push(route.request().url());
           await route.abort('blockedbyclient');
           return;
@@ -198,6 +251,10 @@ export { expect };
  * as expected rather than red until the product is fixed — and turns red
  * by itself once it is.
  */
+/** Known issue: the home journal teaser has no link while nothing is published. */
+export const JOURNAL_ISSUE =
+  "Home 'Our Journal' shows a 'Coming soon' teaser with no Read More link; /blogs/news has no articles – site content";
+
 export function knownIssue(description: string, bug = 'TBD'): void {
   test.fail();
   test.info().annotations.push({
@@ -436,10 +493,16 @@ function stockOf(page: Page, item: string): Promise<Stock | undefined> {
         }
 
         return { name: read.name, soldOut: read.soldOut, price };
-      })().catch(() => {
-        stock.delete(key);
-        return undefined;
-      }),
+      })()
+        .catch(() => undefined)
+        .then((read) => {
+          // An unreadable page (e.g. a bot check) is asked again next time.
+          if (!read) {
+            stock.delete(key);
+          }
+
+          return read;
+        }),
     });
   }
 
@@ -571,6 +634,59 @@ export async function inStockSingles(
   }
 
   return singles;
+}
+
+/**
+ * A single the store sells `quantity` of at once, `preferred` first, then
+ * the other in-stock singles not in `exclude`. A single with fewer left
+ * than that disables ADD TO CART past what is left, so each is opened and
+ * tried; a swap is noted as `substituted`. Navigates the page, so call it
+ * before the journey starts.
+ */
+export async function singleWithStock(
+  page: Page,
+  preferred: string,
+  quantity: number,
+  exclude: string[] = [],
+): Promise<Single> {
+  const product = createPages(page).product;
+  const skip = new Set(exclude.map(handleOf));
+  const own = handleOf(preferred);
+  let ownName = preferred;
+
+  for (const handle of [
+    own,
+    ...brand.data.pdp.handles.filter((h) => h !== own && !skip.has(h)),
+  ]) {
+    const read = await stockOf(page, handle);
+
+    if (handle === own) {
+      ownName = read?.name || preferred;
+    }
+
+    if (read?.soldOut) {
+      continue;
+    }
+
+    await product.open(handle);
+    await product.setQuantity(quantity);
+
+    if (await product.addToCartButton.isEnabled()) {
+      const name = read?.name || (await product.productName());
+
+      if (handle !== own) {
+        test.info().annotations.push({
+          type: 'substituted',
+          description: `${ownName} → ${name} (fewer than ${quantity} left)`,
+        });
+      }
+
+      return { handle, name, price: await singlePrice(page, handle) };
+    }
+  }
+
+  skipAsSoldOut(`every single (fewer than ${quantity} of each left)`);
+  throw new Error('unreachable');
 }
 
 /** Skips the running test because `product` is sold out on live. */

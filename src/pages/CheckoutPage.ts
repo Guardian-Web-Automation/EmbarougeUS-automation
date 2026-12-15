@@ -174,21 +174,26 @@ export class CheckoutPage extends BasePage {
   }
 
   /**
-   * What the checkout charges before shipping. Shopify works the Total out
-   * with a request the checkout guard blocks, so its row shows a $0.00
-   * placeholder or goes; then the Subtotal row, the line items after their
-   * discounts, is the amount charged.
+   * What the checkout charges, from the Total row. The page is served with
+   * a $0.00 placeholder there until Shopify's Proposal query (let through
+   * by the checkout guard) works the Total out, so this waits for it.
    */
   async payableAmount(): Promise<number> {
-    const total = await this.rowAmount(sel.totalRowHeader);
-    const payable = total || (await this.rowAmount(SUBTOTAL));
+    let total = 0;
 
-    if (!payable) {
-      throw new Error(
-        `No amount in the Total or Subtotal row: "${await this.text(this.totals)}"`,
-      );
-    }
+    await expect
+      .poll(
+        async () => {
+          total = await this.rowAmount(sel.totalRowHeader);
+          return total;
+        },
+        {
+          message: `Total row: "${sel.totalRowHeader}" with an amount`,
+          timeout: 30_000,
+        },
+      )
+      .toBeGreaterThan(0);
 
-    return payable;
+    return total;
   }
 }

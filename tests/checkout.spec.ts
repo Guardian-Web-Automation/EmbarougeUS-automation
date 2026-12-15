@@ -16,6 +16,7 @@ import {
   Single,
   expect,
   inStockSingles,
+  singleWithStock,
   skipIfSoldOut,
   test,
 } from '../src/fixtures';
@@ -164,14 +165,14 @@ test.describe(`${brand.name} checkout`, () => {
     page,
   }) => {
     await skipIfSoldOut(page, 'combo');
-    const [single, ...bottles] = await inStockSingles(
+    const bottles = await inStockSingles(
       page,
-      '22-north',
       'Amarouge',
       'Urban Oud',
       'Arabian Noir',
     );
     const picks = bottles.map((bottle) => bottle.name);
+    const single = await singleWithStock(page, '22-north', 2);
     const app = createPages(page);
 
     await test.step(`${single.name} ×2, ${combo.name}, ${box.cartLine(3)}`, async () => {
