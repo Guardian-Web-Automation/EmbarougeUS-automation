@@ -494,7 +494,6 @@ test.describe(`${brand.name} search`, () => {
     const pages = [
       { label: 'Home', path: brand.paths.home },
       ...brand.data.collection.tabs.map(({ label, path }) => ({ label, path })),
-      { label: 'Build your box', path: brand.paths.buildYourBox },
       {
         label: 'Product page',
         path: `/products/${brand.data.pdp.product.handle}`,

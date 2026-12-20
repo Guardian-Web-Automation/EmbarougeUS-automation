@@ -19,7 +19,6 @@ const YEAR = new Date().getFullYear();
 const PAGES = [
   brand.paths.allProducts,
   `/products/${brand.data.pdp.product.handle}`,
-  brand.paths.buildYourBox,
   '/blogs/news',
   '/policies/refund-policy',
 ];

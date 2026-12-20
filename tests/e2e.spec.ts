@@ -1,6 +1,6 @@
 /**
  * Cross-feature journeys — automates the EMB_E2E rows of the QA sheet.
- * 9 test cases: EMB_E2E_E2E_002, 003, 004, 007, 008, 009, 010, 011 and 013.
+ * 8 test cases: EMB_E2E_E2E_003, 004, 007, 008, 009, 010, 011 and 013.
  * EMB_E2E_E2E_005, 006 and 012 are manual.
  *
  * Every journey starts from an empty cart and uses in-stock singles; where
@@ -33,15 +33,8 @@ import {
   loadStatus,
   settledScrollY,
 } from '../src/pages';
-import {
-  BOX2,
-  MULTI_BUY,
-  UNIT_PRICE,
-  expectedTotal,
-  singlesTotal,
-} from '../utils/pricing';
+import { MULTI_BUY, UNIT_PRICE, singlesTotal } from '../utils/pricing';
 
-const box = brand.data.buildYourBox;
 const cart = brand.data.cart;
 const combo = brand.data.pdp.combo;
 const AMAROUGE = brand.data.pdp.product;
@@ -142,45 +135,6 @@ async function inStockSingle(links: Locator, except: string): Promise<Locator> {
 }
 
 test.describe(`${brand.name} end-to-end journeys`, () => {
-  test(`EMB_E2E_E2E_002 - Menu > BYOB > pick 2 > View your box > CHECKOUT at the box-of-2 price @e2e`, async ({
-    page,
-  }) => {
-    const [first, second] = await inStockSingles(
-      page,
-      AMAROUGE.handle,
-      URBAN_OUD.handle,
-    );
-    const app = createPages(page);
-    const byob = menuLink('BYOB');
-
-    await test.step('Menu > BYOB', async () => {
-      await app.home.open();
-      await app.header.navigateTo(byob.label, byob.path);
-      await expect(app.buildYourBox.addButtons.first()).toBeVisible();
-    });
-
-    await test.step(`Pick ${first.name} and ${second.name}; View your box`, async () => {
-      await app.buildYourBox.pick(first.name);
-      await app.buildYourBox.pick(second.name);
-      await app.buildYourBox.openBox();
-    });
-
-    await test.step(`CHECKOUT: "${box.cartLine(2)}" at ${money(BOX2)}`, async () => {
-      await app.buildYourBox.checkout();
-      await app.checkout.waitUntilOpen();
-      await expect(app.checkout.lineItem(box.cartLine(2))).toBeVisible();
-      expect(await app.checkout.lineTotal(box.cartLine(2))).toBeCloseTo(
-        BOX2,
-        2,
-      );
-      expect(await app.checkout.payableAmount()).toBeCloseTo(
-        expectedTotal([{ kind: 'box2', quantity: 1 }]),
-        2,
-      );
-      await app.checkout.waitUntilSettled();
-    });
-  });
-
   test(`EMB_E2E_E2E_003 - add 1, add 1 more (15% off), remove 1 > CHECKOUT at the single price with no discount @e2e`, async ({
     page,
   }) => {

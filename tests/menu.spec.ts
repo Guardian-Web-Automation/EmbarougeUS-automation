@@ -1,19 +1,19 @@
 /**
  * Header & menu suite — automates the EMB_MENU rows of the QA sheet.
- * 18 test cases: EMB_MENU_POS_001, 002, 006, 007, 008, 015, 016, 017, 021,
- * 022, 023, 024, 025, 027, 028, 030, 031 and EMB_MENU_E2E_020.
+ * 16 test cases: EMB_MENU_POS_001, 002, 006, 007, 015, 016, 017, 021, 022,
+ * 023, 024, 027, 028, 030, 031 and EMB_MENU_E2E_020, plus BYOB_RETIRED.
  *
  * The hamburger is display:none from 768px up, so POS_001, 002, 022 and
- * E2E_020 run on the mobile projects only. POS_006/007/008 tap the
- * hamburger menu on mobile and the header nav on desktop. POS_015, 021,
- * 027, 028, 030 and 031 run at 1440px on desktop only.
+ * E2E_020 run on the mobile projects only. POS_006/007 and BYOB_RETIRED
+ * use the hamburger menu on mobile and the header nav on desktop. POS_015,
+ * 021, 027, 028, 030 and 031 run at 1440px on desktop only.
  *
  * Prices are held to utils/pricing.ts.
  *
  *   npx playwright test tests/menu.spec.ts --project=desktop-chrome
  */
 import { brand } from '../src/brand.config';
-import { expect, knownIssue, singlePrice, test } from '../src/fixtures';
+import { expect, singlePrice, test } from '../src/fixtures';
 import { createPages, escapeRegExp } from '../src/pages';
 import { TOLERANCE, singlesTotal } from '../utils/pricing';
 
@@ -146,27 +146,6 @@ test.describe(`${brand.name} header and menu`, () => {
     }
   });
 
-  test('EMB_MENU_POS_008 - BYOB opens Build Your Own Box @sanity', async ({
-    page,
-  }) => {
-    const app = createPages(page);
-    const byob = link('BYOB');
-    await app.home.open();
-
-    await test.step('Tap BYOB', async () => {
-      await app.header.navigateTo(byob.label, byob.path);
-    });
-
-    await test.step(`${byob.path} opens`, async () => {
-      if (await app.header.isMobileLayout()) {
-        expect(await app.header.isMenuOpen()).toBe(false);
-      }
-
-      await expect(app.buildYourBox.title).toBeVisible();
-      await expect(app.buildYourBox.addButtons.first()).toBeVisible();
-    });
-  });
-
   test('EMB_MENU_POS_015 - each desktop nav link opens its page and is styled active @sanity @desktop-only', async ({
     page,
   }) => {
@@ -200,16 +179,41 @@ test.describe(`${brand.name} header and menu`, () => {
     }
   });
 
+  test('EMB_MENU_BYOB_RETIRED - no BYOB link, and its old path lands on Shop All @sanity', async ({
+    page,
+  }) => {
+    const app = createPages(page);
+    const retired = menu.retired;
+    await app.home.open();
+
+    await test.step('No BYOB link in the nav or menu', async () => {
+      const shopAll = await app.header.categoryLink(link('Shop All').label);
+      await expect(shopAll).toBeVisible();
+      const container = (await app.header.isMobileLayout())
+        ? app.header.menu
+        : app.header.nav;
+      await expect(
+        container.getByRole('link', { name: retired.label }),
+      ).toHaveCount(0);
+      await expect(container.locator(`a[href="${retired.path}"]`)).toHaveCount(
+        0,
+      );
+    });
+
+    await test.step(`${retired.path} lands on ${retired.redirectsTo}`, async () => {
+      await app.home.goto(retired.path);
+      await expect(page).toHaveURL(
+        new RegExp(`${escapeRegExp(retired.redirectsTo)}(\\?|$)`),
+      );
+    });
+  });
+
   test('EMB_MENU_POS_016 - logo opens home from any page @sanity', async ({
     page,
   }) => {
     const app = createPages(page);
 
-    for (const path of [
-      link('Women').path,
-      '/products/amarouge',
-      brand.paths.buildYourBox,
-    ]) {
+    for (const path of [link('Women').path, '/products/amarouge']) {
       await test.step(`Tap the logo on ${path}`, async () => {
         await app.home.goto(path);
         await app.header.logo.click();
@@ -302,7 +306,7 @@ test.describe(`${brand.name} header and menu`, () => {
     });
   });
 
-  test('EMB_MENU_POS_021 - desktop nav reads SHOP ALL, WOMEN, MEN, UNISEX, BYOB @smoke @desktop-only', async ({
+  test('EMB_MENU_POS_021 - desktop nav reads SHOP ALL, WOMEN, MEN, UNISEX @smoke @desktop-only', async ({
     page,
   }) => {
     await page.setViewportSize(DESKTOP);
@@ -370,17 +374,6 @@ test.describe(`${brand.name} header and menu`, () => {
     }
 
     expect(labels).toEqual(CATEGORIES);
-  });
-
-  test('EMB_MENU_POS_025 - BYOB sections read Women, Men, Unisex @sanity', async ({
-    page,
-  }) => {
-    knownIssue('BYOB sections ordered Unisex / Men / Women', 'TBD');
-
-    const app = createPages(page);
-    await app.buildYourBox.open();
-
-    expect(await app.buildYourBox.sectionHeadings()).toEqual(CATEGORIES);
   });
 
   test('EMB_MENU_POS_027 - collection tab bar stays at the top on scrolling down @regression @desktop-only', async ({

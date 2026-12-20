@@ -11,7 +11,6 @@
 import { Page } from '@playwright/test';
 import { brand } from '../brand.config';
 import { ArticlePage } from './ArticlePage';
-import { BuildYourBoxPage } from './BuildYourBoxPage';
 import { CheckoutPage } from './CheckoutPage';
 import { CollectionPage } from './CollectionPage';
 import { HomePage } from './HomePage';
@@ -35,7 +34,6 @@ export {
 } from './BasePage';
 export { ProductListPage } from './ProductListPage';
 export { ArticlePage } from './ArticlePage';
-export { BuildYourBoxPage } from './BuildYourBoxPage';
 export { CheckoutPage } from './CheckoutPage';
 export { CollectionPage } from './CollectionPage';
 export { HomePage } from './HomePage';
@@ -59,7 +57,6 @@ export function createPages(page: Page) {
     product: new ProductDetailPage(page),
     article: new ArticlePage(page),
     info: new InfoPage(page),
-    buildYourBox: new BuildYourBoxPage(page),
     cartDrawer: new CartDrawer(page),
     checkout: new CheckoutPage(page),
     header: new Header(page),

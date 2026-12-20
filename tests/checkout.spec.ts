@@ -1,6 +1,6 @@
 /**
  * Checkout suite — automates the EMB_CHK rows of the QA sheet.
- * 8 test cases: EMB_CHK_POS_001, 002, 003, 005, 006, 008 and
+ * 7 test cases: EMB_CHK_POS_001, 002, 005, 006, 008 and
  * EMB_CHK_E2E_020, 021. E2E_020 runs again at the iPhone SE's 375×667.
  *
  * Mobile checkout folds the order summary behind a toggle; the page object
@@ -21,21 +21,13 @@ import {
   test,
 } from '../src/fixtures';
 import { App, createPages, escapeRegExp } from '../src/pages';
-import {
-  BOX2,
-  BOX3,
-  MULTI_BUY,
-  UNIT_PRICE,
-  expectedTotal,
-} from '../utils/pricing';
+import { MULTI_BUY, UNIT_PRICE, expectedTotal } from '../utils/pricing';
 
-const box = brand.data.buildYourBox;
 const combo = brand.data.pdp.combo;
 const AMAROUGE = 'amarouge';
-const BOX = ['Amarouge', 'Urban Oud', '22° North'];
 const COUNTRY = { code: 'US', name: 'United States' };
 const IPHONE_SE = { width: 375, height: 667 };
-/** E2E_021: two singles at their own prices, the combo and a box of 2. */
+/** E2E_021: two singles at their own prices and the combo. */
 const mixed = (singles: Single[]) =>
   expectedTotal([
     ...singles.map(({ price }) => ({
@@ -44,7 +36,6 @@ const mixed = (singles: Single[]) =>
       price,
     })),
     { kind: 'combo', quantity: 1 },
-    { kind: 'box2', quantity: 1 },
   ]);
 
 const money = (value: number) => `${brand.currencySymbol}${value.toFixed(2)}`;
@@ -136,60 +127,25 @@ test.describe(`${brand.name} checkout`, () => {
     await app.cartDrawer.waitUntilSettled();
   });
 
-  test(`EMB_CHK_POS_003 - CHECKOUT on the BYOB bar takes "${box.cartLine(3)}" to Shopify at the box-of-3 price @e2e`, async ({
-    page,
-  }) => {
-    const picks = await inStockSingles(page, ...BOX);
-    const app = createPages(page);
-    await app.buildYourBox.buildBox(picks.map((pick) => pick.name));
-
-    await test.step('CHECKOUT on the bar', async () => {
-      await expect(app.buildYourBox.barCheckout).toBeEnabled({
-        timeout: 10_000,
-      });
-      await app.buildYourBox.barCheckout.click();
-      await app.checkout.waitUntilOpen();
-    });
-
-    await test.step(`"${box.cartLine(3)}" at ${money(BOX3)}`, async () => {
-      await expect(app.checkout.lineItem(box.cartLine(3))).toBeVisible();
-      expect(await app.checkout.lineTotal(box.cartLine(3))).toBeCloseTo(
-        BOX3,
-        2,
-      );
-      await app.checkout.waitUntilSettled();
-    });
-  });
-
   test(`EMB_CHK_POS_005 - the order summary lists every cart line with its quantity, name and price @sanity @mobile-only`, async ({
     page,
   }) => {
     await skipIfSoldOut(page, 'combo');
-    const bottles = await inStockSingles(
-      page,
-      'Amarouge',
-      'Urban Oud',
-      'Arabian Noir',
-    );
-    const picks = bottles.map((bottle) => bottle.name);
     const single = await singleWithStock(page, '22-north', 2);
     const app = createPages(page);
 
-    await test.step(`${single.name} ×2, ${combo.name}, ${box.cartLine(3)}`, async () => {
+    await test.step(`${single.name} ×2, ${combo.name}`, async () => {
       await app.product.addProduct(single.handle, 2);
       await app.product.open();
       await app.product.addCombo();
       await app.cartDrawer.waitUntilOpen();
       await expect(app.cartDrawer.lineFor(combo.name)).toBeVisible();
-      await app.buildYourBox.buildBox(picks);
-      await app.header.openCart();
-      await expect(app.cartDrawer.lines).toHaveCount(3);
+      await expect(app.cartDrawer.lines).toHaveCount(2);
       await expectTotal(
         app,
         expectedTotal([
           { kind: 'single', quantity: 2, price: single.price },
           { kind: 'combo', quantity: 1 },
-          { kind: 'box3', quantity: 1 },
         ]),
       );
     });
@@ -283,14 +239,11 @@ test.describe(`${brand.name} checkout`, () => {
     });
   });
 
-  test(`EMB_CHK_E2E_021 - 2 singles + Add Combo on Amarouge + box of 2 > CHECKOUT at the expected total @e2e`, async ({
+  test(`EMB_CHK_E2E_021 - 2 singles + Add Combo on Amarouge > CHECKOUT at the expected total @e2e`, async ({
     page,
   }) => {
     await skipIfSoldOut(page, 'combo');
     const singles = await inStockSingles(page, AMAROUGE, 'urban-oud');
-    const picks = (await inStockSingles(page, ...BOX.slice(0, 2))).map(
-      (pick) => pick.name,
-    );
     const app = createPages(page);
 
     await test.step(
@@ -307,13 +260,7 @@ test.describe(`${brand.name} checkout`, () => {
       await app.product.addCombo();
       await app.cartDrawer.waitUntilOpen();
       await expect(app.cartDrawer.lineFor(combo.name)).toBeVisible();
-    });
-
-    await test.step(`${box.cartLine(2)} at ${money(BOX2)}`, async () => {
-      await app.buildYourBox.buildBox(picks);
-      await app.header.openCart();
-      await expect(app.cartDrawer.lineFor(box.cartLine(2))).toBeVisible();
-      await expect(app.cartDrawer.lines).toHaveCount(4);
+      await expect(app.cartDrawer.lines).toHaveCount(3);
     });
 
     const cartTotal =

@@ -1,7 +1,7 @@
 /**
  * Cart drawer suite — automates the EMB_CART rows of the QA sheet.
- * 19 test cases: EMB_CART_POS_001, 002, 003, 005, 007, 008, 010, 011, 016,
- * 018, 019, 023, 026, 037, 038 and EMB_CART_E2E_034, 035, 036. POS_002's
+ * 18 test cases: EMB_CART_POS_001, 002, 003, 005, 007, 010, 011, 016, 018,
+ * 019, 023, 026, 037, 038 and EMB_CART_E2E_034, 035, 036. POS_002's
  * overlay tap is a case of its own.
  *
  * Below 768px the drawer fills the viewport, leaving no overlay beside it
@@ -18,9 +18,7 @@
 import { Page } from '@playwright/test';
 import { brand } from '../src/brand.config';
 import {
-  boxContents,
   expect,
-  expectBoxSizes,
   inStockSingles,
   isSoldOut,
   singlePrice,
@@ -30,7 +28,6 @@ import {
 } from '../src/fixtures';
 import { App, createPages } from '../src/pages';
 import {
-  BOX3,
   COMBO,
   MULTI_BUY,
   SHOW_COMPARE_AT,
@@ -41,7 +38,6 @@ import {
 
 const cart = brand.data.cart;
 const combo = brand.data.pdp.combo;
-const box = brand.data.buildYourBox;
 const sel = brand.selectors.cartDrawer;
 const SINGLES = new Set(brand.data.pdp.handles);
 
@@ -241,40 +237,6 @@ test.describe(`${brand.name} cart drawer`, () => {
       expect(page.url()).toBe(url);
       await app.cartDrawer.waitUntilOpen();
     });
-  });
-
-  test(`EMB_CART_POS_008 - a "${box.cartLine(3)}" line lists its bottles at the box-of-3 price and links nowhere @sanity`, async ({
-    page,
-  }) => {
-    const names = (
-      await inStockSingles(page, 'Amarouge', 'Urban Oud', '22° North')
-    ).map((single) => single.name);
-    const app = createPages(page);
-    const name = box.cartLine(3);
-    await app.buildYourBox.buildBox(names);
-    await app.header.openCart();
-    const line = app.cartDrawer.lineFor(name);
-
-    const details =
-      await test.step(`"${name}": ${names.join(', ')} at ${money(BOX3)}`, async () => {
-        await expect(line).toBeVisible({ timeout: 10_000 });
-        const lineDetails = await app.cartDrawer.lineDetails(name);
-        expect(lineDetails).toContainEqual(
-          expect.stringMatching(boxContents(names)),
-        );
-        expect(await app.cartDrawer.linePriceOf(name)).toBe(BOX3);
-        return lineDetails;
-      });
-
-    await test.step('Tap the line: no page opens', async () => {
-      const url = page.url();
-      await expect(line.locator('a')).toHaveCount(0);
-      await line.getByText(name, { exact: true }).click();
-      expect(page.url()).toBe(url);
-      await app.cartDrawer.waitUntilOpen();
-    });
-
-    await expectBoxSizes(details, names);
   });
 
   test(`EMB_CART_POS_010 - + raises the quantity to 2 and unlocks 15% off @smoke`, async ({

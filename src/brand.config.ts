@@ -35,7 +35,6 @@ export type BrandConfig = {
     bestsellers: string;
     /** Account routes hand off to Shopify's hosted sign-in. */
     account: string;
-    buildYourBox: string;
     search: string;
   };
   /** Data the specs need but that differs per brand. */
@@ -46,7 +45,7 @@ export type BrandConfig = {
       count: number;
       variant: string;
     };
-    /** Handles or names that mark a combo, duo or build-your-box item. */
+    /** Handles or names that mark a combo, duo or box item. */
     comboPattern: RegExp;
     /** Data the home suite runs against. */
     home: {
@@ -83,6 +82,8 @@ export type BrandConfig = {
       links: { label: string; path: string }[];
       /** Links the hamburger menu carries below the nav. */
       accountLinks: { label: string; path: string }[];
+      /** A page taken off the site: no link may name it, its path redirects. */
+      retired: { label: RegExp; path: string; redirectsTo: string };
       /** Accessible names of the menu's social icons. */
       socials: string[];
     };
@@ -138,33 +139,6 @@ export type BrandConfig = {
         contents: string;
         addLabel: string;
       };
-    };
-    /** Build-your-own-box page. */
-    buildYourBox: {
-      title: string;
-      /** Sections top to bottom, each with the singles it offers. */
-      sections: { heading: string; products: string[] }[];
-      addLabel: string;
-      /** Bar copy for each number of bottles picked. */
-      bar: {
-        empty: string;
-        locked: RegExp;
-        twoUnlocked: string;
-        twoHint: string;
-        complete: string;
-        bestValue: (price: string) => string;
-        saving: string;
-      };
-      panelTitle: { label: string; count: (count: number) => string };
-      panelRows: { subtotal: string; offer: string; total: string };
-      /** The single cart line a box becomes. */
-      cartLine: (count: number) => string;
-      /** The products behind a box of two and of three, for their price. */
-      boxHandles: { box2: string; box3: string };
-      /** How the cart line lists the bottles, e.g. "Amarouge 100ml + …". */
-      contents: (names: string[]) => string;
-      /** Bottles whose variant is "Default Title": a box line prints no size for them. */
-      unsized: string[];
     };
     /** Cart drawer copy. */
     cart: {
@@ -374,38 +348,6 @@ export type Selectors = {
     checkoutButton: string;
     closeButton: string;
   };
-  buildYourBox: {
-    title: string;
-    selectedCount: string;
-    section: string;
-    sectionHeading: string;
-    card: string;
-    cardName: string;
-    cardImage: string;
-    cardPrice: string;
-    cardComparePrice: string;
-    /** The tick laid over a picked card's image. */
-    cardTick: string;
-    addButton: string;
-    takeOneOut: string;
-    addAnother: string;
-    cardQuantity: string;
-    /** The sticky bar: mobile and desktop each render their own. */
-    bar: string;
-    viewBox: string;
-    /** Box price and the struck sum of its bottles. */
-    barPrice: string;
-    barComparePrice: string;
-    checkoutButton: string;
-    /** "Your box": a bottom sheet on mobile, a panel above the bar on desktop. */
-    panel: string;
-    panelTitle: string;
-    panelItem: string;
-    panelItemImage: string;
-    panelRemove: string;
-    panelRow: string;
-    panelClose: string;
-  };
   checkout: {
     url: RegExp;
     table: string;
@@ -458,7 +400,6 @@ const embarougeUs: BrandConfig = {
     allProducts: '/collections/all',
     bestsellers: '/collections/bestsellers',
     account: '/account',
-    buildYourBox: '/build-your-box',
     search: '/search',
   },
   data: {
@@ -467,7 +408,7 @@ const embarougeUs: BrandConfig = {
       variant: '100ml • Eau De Parfum',
     },
     comboPattern:
-      /duo|combo|couple|two-souls|day-night|smoke-spark|opulence|build-your-box|byob|\bbox\b|\bset\b/i,
+      /duo|combo|couple|two-souls|day-night|smoke-spark|opulence|\bbox\b|\bset\b/i,
     home: {
       sectionOrder: [
         'hero',
@@ -515,12 +456,16 @@ const embarougeUs: BrandConfig = {
         { label: 'Women', path: '/collections/women' },
         { label: 'Men', path: '/collections/men' },
         { label: 'Unisex', path: '/collections/unisex' },
-        { label: 'BYOB', path: '/build-your-box' },
       ],
       accountLinks: [
         { label: 'My Account', path: '/account' },
         { label: 'Order Tracking', path: '/account/orders' },
       ],
+      retired: {
+        label: /\bbyob\b|build your (own )?box/i,
+        path: '/build-your-box',
+        redirectsTo: '/collections/all',
+      },
       socials: ['Facebook', 'Instagram', 'TikTok', 'Pinterest'],
     },
     search: {
@@ -596,37 +541,6 @@ const embarougeUs: BrandConfig = {
         contents: 'Amarouge 100ml + Urban Oud 100ml',
         addLabel: 'Add Combo',
       },
-    },
-    buildYourBox: {
-      title: 'Build Your Own Box',
-      sections: [
-        { heading: 'Women fragrances', products: ['Arabian Noir', 'Lumiora'] },
-        { heading: 'Men fragrances', products: ['Urban Oud', '22° North'] },
-        {
-          heading: 'Unisex fragrances',
-          products: ['Midnight Mirage Bloom', 'Amarouge'],
-        },
-      ],
-      addLabel: 'Add to box',
-      bar: {
-        empty: 'Pick 2 or 3 to unlock box pricing',
-        locked: /unlock box pricing/i,
-        twoUnlocked: '2-perfume box unlocked',
-        twoHint: 'Add a 3rd and save more',
-        complete: 'Your box is complete',
-        bestValue: (price) => `Best value — 3 for ${price}`,
-        saving: 'You save',
-      },
-      panelTitle: { label: 'Your box', count: (count) => `(${count} items)` },
-      panelRows: {
-        subtotal: 'Subtotal',
-        offer: 'Box offer',
-        total: 'Box total',
-      },
-      cartLine: (count) => `BYOB Pack of ${count}`,
-      boxHandles: { box2: 'box-of-2', box3: 'box-of-3' },
-      contents: (names) => names.map((name) => `${name} 100ml`).join(' + '),
-      unsized: ['Monark', 'Kama Noir', 'Oud Studio', 'Luxeria', 'AZURE DÓR'],
     },
     cart: {
       title: 'Cart',
@@ -873,36 +787,6 @@ const embarougeUs: BrandConfig = {
       summaryToggle: 'button[aria-controls][data-event-name^="order_summary_"]',
       heading: 'h1',
       country: 'select[name="countryCode"]',
-    },
-    buildYourBox: {
-      title: 'main h1 .sr-only',
-      selectedCount: 'main h1 + p',
-      section: 'main section',
-      // Headings animate letter by letter; the screen-reader copy holds the
-      // whole title.
-      sectionHeading: 'h2 .sr-only',
-      card: 'article',
-      cardName: 'h3 a',
-      cardImage: 'img',
-      cardPrice: 'span.inline-flex > span:first-child',
-      cardComparePrice: 's',
-      cardTick: 'a[aria-hidden="true"] span:has(> svg)',
-      addButton: 'button:not([aria-label])',
-      takeOneOut: 'button[aria-label^="Take one "]',
-      addAnother: 'button[aria-label^="Add another "]',
-      cardQuantity: 'span[aria-live="polite"]',
-      bar: '.build-your-box > .sticky > div > div:not([role])',
-      viewBox: 'button[aria-label^="View your box"], button[aria-expanded]',
-      barPrice: 'span:has(> s) > span',
-      barComparePrice: 'span:has(> s) > s',
-      checkoutButton: 'button:has-text("Checkout")',
-      panel: '[role="dialog"][aria-labelledby^="box-"]',
-      panelTitle: 'h2',
-      panelItem: 'li',
-      panelItemImage: 'img',
-      panelRemove: 'button[aria-label^="Remove "]',
-      panelRow: 'p:has(> span + span)',
-      panelClose: 'button[aria-label="Close your box"]',
     },
     footer: {
       root: 'footer',

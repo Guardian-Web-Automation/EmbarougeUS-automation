@@ -9,16 +9,13 @@
  * multi-buy offer itself is a business rule, not a price, and stays fixed.
  */
 
-export type CartItemKind = 'single' | 'combo' | 'box2' | 'box3';
+export type CartItemKind = 'single' | 'combo';
 export type Prices = Record<CartItemKind, number>;
 
 export const BASELINE: Prices = {
   /** Any single 100ml perfume. */
   single: 34.99,
   combo: 59.99,
-  /** Build-your-own-box with two or three bottles. */
-  box2: 59.99,
-  box3: 79.99,
 };
 
 /**
@@ -28,15 +25,11 @@ export const BASELINE: Prices = {
  */
 export let UNIT_PRICE = BASELINE.single;
 export let COMBO = BASELINE.combo;
-export let BOX2 = BASELINE.box2;
-export let BOX3 = BASELINE.box3;
 
 /** Sets the live prices the expected figures are worked out from. */
 export function usePrices(prices: Prices): void {
   UNIT_PRICE = prices.single;
   COMBO = prices.combo;
-  BOX2 = prices.box2;
-  BOX3 = prices.box3;
 }
 
 /**
@@ -65,7 +58,7 @@ export type CartItem = { kind: CartItemKind; quantity: number; price?: number };
  * What the checkout should charge before shipping.
  *
  * Singles take the multi-buy discount once two or more are in the cart.
- * Combos and boxes never take it and do not count towards it. The store
+ * Combos never take it and do not count towards it. The store
  * takes the percentage off each unit, at that unit's own price, and drops
  * the fraction of a cent: 34.99 × 15% = 5.2485 → 5.24 off, so
  * 2 × 34.99 → 59.50.
@@ -75,8 +68,6 @@ export function expectedTotal(items: CartItem[]): number {
   const prices: Prices = {
     single: UNIT_PRICE,
     combo: COMBO,
-    box2: BOX2,
-    box3: BOX3,
   };
 
   const singleCount = items

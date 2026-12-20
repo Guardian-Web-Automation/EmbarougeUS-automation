@@ -1,17 +1,16 @@
 /**
  * Pricing & discounts suite — automates the EMB_PRICE rows of the QA sheet.
- * 16 test cases: EMB_PRICE_POS_003, 006, 009, 013, 016, 019 (one case per
- * cart), 021, 022, 023, 024, BND_025, NEG_027, 028, 029 and
- * EMB_PRICE_E2E_020, 030.
+ * 14 test cases: EMB_PRICE_POS_003, 006, 009, 016, 019 (one case per
+ * cart), 021, 022, 023, 024, BND_025, NEG_027, 028 and EMB_PRICE_E2E_020,
+ * 030.
  *
  * Every expected figure comes from expectedTotal() in utils/pricing.ts:
- * "Buy 2, Get 15% off" applies to singles only; combos and boxes never take
- * it and never count towards it. The store takes 15% off each unit and
+ * "Buy 2, Get 15% off" applies to singles only; combos never take it and
+ * never count towards it. The store takes 15% off each unit and
  * drops the fraction of a cent, so two singles come to $59.50, not $59.48.
  *
  * Lumiora is sold out: where the sheet names it, Urban Oud (same price)
- * takes its place and the test title says so. Any single or bottle sold
- * out on live is swapped at run time for an in-stock one at the same price
+ * takes its place and the test title says so. Any single sold out on live is swapped at run time for an in-stock one at the same price
  * (a `substituted` note); only the combo still skips while sold out.
  *
  * The checkout cases stop on Shopify's checkout page: nothing is entered
@@ -25,7 +24,6 @@ import { expect, inStockSingles, skipIfSoldOut, test } from '../src/fixtures';
 import { App, createPages, escapeRegExp } from '../src/pages';
 import {
   CartItem,
-  CartItemKind,
   MULTI_BUY,
   TOLERANCE,
   UNIT_PRICE,
@@ -33,8 +31,6 @@ import {
 } from '../utils/pricing';
 
 const cart = brand.data.cart;
-const box = brand.data.buildYourBox;
-const BOX = ['Amarouge', 'Urban Oud', '22° North'];
 const SWAP = '(Lumiora sold out → Urban Oud)';
 const TEN_PERCENT = /\b10\s?%/;
 
@@ -44,8 +40,6 @@ type Cart = {
   /** `price`: the single's own live price, once resolved by inStock(). */
   singles?: { handle: string; quantity?: number; price?: number }[];
   combo?: boolean;
-  /** Bottles picked for a BYOB box, in order. */
-  box?: string[];
 };
 
 const CARTS: Record<string, Cart> = {
@@ -63,8 +57,6 @@ const CARTS: Record<string, Cart> = {
     ],
   },
   POS_009: { label: 'combo alone', combo: true },
-  POS_013_BOX2: { label: 'box of 2', box: BOX.slice(0, 2) },
-  POS_013_BOX3: { label: 'box of 3', box: BOX },
   POS_016: {
     label: 'mixed: Amarouge ×2, Urban Oud and the combo',
     singles: [{ handle: 'amarouge', quantity: 2 }, { handle: 'urban-oud' }],
@@ -92,11 +84,6 @@ const CARTS: Record<string, Cart> = {
     combo: true,
     singles: [{ handle: 'amarouge', quantity: 2 }],
   },
-  NEG_029: {
-    label: 'box of 3 + Amarouge ×2',
-    box: BOX,
-    singles: [{ handle: 'amarouge', quantity: 2 }],
-  },
 };
 
 /** The cart as utils/pricing.ts sees it. */
@@ -108,9 +95,6 @@ function itemsOf(cart: Cart): CartItem[] {
       price: single.price,
     })),
     ...(cart.combo ? [{ kind: 'combo' as const, quantity: 1 }] : []),
-    ...(cart.box
-      ? [{ kind: `box${cart.box.length}` as CartItemKind, quantity: 1 }]
-      : []),
   ];
 }
 
@@ -123,7 +107,7 @@ const near = (actual: number, expected: number) =>
   Math.abs(actual - expected) <= TOLERANCE + 1e-9;
 
 /**
- * `cart` with sold-out singles and bottles swapped for in-stock ones, each
+ * `cart` with sold-out singles swapped for in-stock ones, each
  * single carrying its own live price. The combo is never swapped: while it
  * is sold out the test skips.
  */
@@ -136,7 +120,6 @@ async function inStock(page: Page, cart: Cart): Promise<Cart> {
     page,
     ...(cart.singles ?? []).map((single) => single.handle),
   );
-  const picks = await inStockSingles(page, ...(cart.box ?? []));
 
   return {
     ...cart,
@@ -145,7 +128,6 @@ async function inStock(page: Page, cart: Cart): Promise<Cart> {
       handle: singles[index].handle,
       price: singles[index].price,
     })),
-    box: cart.box && picks.map((pick) => pick.name),
   };
 }
 
@@ -164,16 +146,7 @@ async function buildCart(app: App, cart: Cart): Promise<void> {
     ).toBeVisible();
   }
 
-  if (cart.box) {
-    await app.buildYourBox.buildBox(cart.box);
-    await app.header.openCart();
-    await expect(
-      app.cartDrawer.lineFor(box.cartLine(cart.box.length)),
-    ).toBeVisible();
-  }
-
-  const lines =
-    (cart.singles?.length ?? 0) + (cart.combo ? 1 : 0) + (cart.box ? 1 : 0);
+  const lines = (cart.singles?.length ?? 0) + (cart.combo ? 1 : 0);
   await expect(app.cartDrawer.lines).toHaveCount(lines);
 }
 
@@ -234,39 +207,6 @@ test.describe(`${brand.name} pricing and discounts`, () => {
     const app = createPages(page);
     await buildCart(app, ready);
     await expectTotal(app, expectedTotal(itemsOf(ready)));
-    await app.cartDrawer.waitUntilSettled();
-  });
-
-  test(`EMB_PRICE_POS_013 - box of 2, then box of 3: one "${box.cartLine(2)}" / "${box.cartLine(3)}" line each @sanity`, async ({
-    page,
-  }) => {
-    const picks = (await inStock(page, CARTS.POS_013_BOX3)).box ?? [];
-    const app = createPages(page);
-
-    for (const id of ['POS_013_BOX2', 'POS_013_BOX3']) {
-      const entry = {
-        ...CARTS[id],
-        box: picks.slice(0, CARTS[id].box?.length),
-      };
-      const line = box.cartLine(entry.box?.length ?? 0);
-      const total = expectedTotal(itemsOf(entry));
-
-      await test.step(`${entry.label}: one "${line}" line at ${money(total)}`, async () => {
-        if (id === 'POS_013_BOX2') {
-          await buildCart(app, entry);
-        } else {
-          await app.cartDrawer.close();
-          await app.buildYourBox.pick(picks[2]);
-          await app.header.openCart();
-        }
-
-        await expect(app.cartDrawer.lineFor(line)).toBeVisible();
-        await expect(app.cartDrawer.lines).toHaveCount(1);
-        expect(await app.cartDrawer.linePriceOf(line)).toBeCloseTo(total, 2);
-        await expectTotal(app, total);
-      });
-    }
-
     await app.cartDrawer.waitUntilSettled();
   });
 
@@ -404,7 +344,7 @@ test.describe(`${brand.name} pricing and discounts`, () => {
     });
   });
 
-  for (const id of ['NEG_028', 'NEG_029']) {
+  for (const id of ['NEG_028']) {
     const entry = CARTS[id];
     test(`EMB_PRICE_${id} - ${entry.label}: Est. Total by the pricing rules, ${MULTI_BUY.percentOff}% off the singles only @sanity`, async ({
       page,
@@ -422,19 +362,17 @@ test.describe(`${brand.name} pricing and discounts`, () => {
     [
       'E2E_020',
       {
-        label: '2 singles + combo + box of 3',
+        label: '2 singles + combo',
         singles: [{ handle: 'amarouge' }, { handle: 'urban-oud' }],
         combo: true,
-        box: BOX,
       },
     ],
     [
       'E2E_030',
       {
-        label: '3 singles + combo + box of 2',
+        label: '3 singles + combo',
         singles: CARTS.POS_023.singles,
         combo: true,
-        box: BOX.slice(0, 2),
       },
     ],
   ] as [string, Cart][]) {

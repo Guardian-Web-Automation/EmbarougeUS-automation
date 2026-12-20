@@ -10,7 +10,8 @@
  *   the cart drawer once it is done.
  *
  * Tests that check for errors take `consoleErrors`: the page errors and
- * console errors the test raised, minus the noise accepted as not a bug.
+ * console errors the test raised, minus the noise accepted as not a bug
+ * and errors about third-party tracking hosts.
  */
 import { gunzipSync } from 'node:zlib';
 import { test as base, expect, Page, Request } from '@playwright/test';
@@ -22,7 +23,7 @@ import {
   usePrices,
 } from '../utils/pricing';
 import { brand } from './brand.config';
-import { createPages, escapeRegExp, parsePrice } from './pages';
+import { createPages, parsePrice } from './pages';
 
 type Guardrails = {
   /** URLs of the checkout POSTs the guard aborted during the test. */
@@ -59,6 +60,41 @@ const ACCEPTED_ERRORS = [
   /\/embarouge\.com\/__manifest\?\S* due to access control checks\.$/,
   /^(Refused to connect to |Connecting to ')https:\/\/a6\.pinterest\.com\/pcv\/v1\/[^\s']*'? (because it does not appear in the connect-src directive of the Content Security Policy\.$|violates the following Content Security Policy directive: "connect-src )/,
 ];
+
+/**
+ * Third-party tracking and pixel hosts. An error whose first URL is on one
+ * of these (a CSP block or failed call of the Meta Conversions API, its
+ * Cloud Run relay, or an analytics pixel) is the tracker's, not the site's.
+ */
+const TRACKING_HOSTS = [
+  'conversionsapigateway.com',
+  'cloud.run',
+  'connect.facebook.net',
+  'facebook.com',
+  'google-analytics.com',
+  'googletagmanager.com',
+  'doubleclick.net',
+  'analytics.tiktok.com',
+  'ct.pinterest.com',
+];
+
+/** Whether `message` is about a third-party tracking host. */
+function isTrackingError(message: string): boolean {
+  const url = message.match(/https?:\/\/[^\s'"]+/)?.[0];
+
+  if (!url) {
+    return false;
+  }
+
+  try {
+    const { hostname } = new URL(url);
+    return TRACKING_HOSTS.some(
+      (host) => hostname === host || hostname.endsWith(`.${host}`),
+    );
+  } catch {
+    return false;
+  }
+}
 
 /** The only checkout endpoint a POST may reach, and only as Proposal. */
 const PROPOSAL_PATH = '/checkouts/internal/graphql/persisted';
@@ -223,7 +259,10 @@ export const test = base.extend<Guardrails>({
   consoleErrors: async ({ page }, use) => {
     const errors: string[] = [];
     const record = (message: string) => {
-      if (!ACCEPTED_ERRORS.some((accepted) => accepted.test(message))) {
+      if (
+        !isTrackingError(message) &&
+        !ACCEPTED_ERRORS.some((accepted) => accepted.test(message))
+      ) {
         errors.push(message);
       }
     };
@@ -265,55 +304,10 @@ export function knownIssue(description: string, bug = 'TBD'): void {
 
 const money = (value: number) => `${brand.currencySymbol}${value.toFixed(2)}`;
 
-const { contents, unsized } = brand.data.buildYourBox;
-
-/**
- * A box cart line listing `names` in order, each as "<name> 100ml"; only a
- * bottle whose variant is "Default Title" may go without its size, which
- * expectBoxSizes() then reports as a known issue.
- */
-export function boxContents(names: string[]): RegExp {
-  return new RegExp(
-    `^${names
-      .map(
-        (name) =>
-          `${escapeRegExp(name)}${unsized.includes(name) ? '(?: 100ml)?' : ' 100ml'}`,
-      )
-      .join(' \\+ ')}$`,
-  );
-}
-
-/**
- * Known issue: a box line prints no size for a "Default Title" bottle.
- * Run last in a test, after every other check: when the box holds such a
- * bottle, holds the line to "<name> 100ml" for all of them as an expected
- * failure, so the test turns red by itself once the catalog is fixed.
- */
-export async function expectBoxSizes(
-  details: string[],
-  names: string[],
-): Promise<void> {
-  const affected = names.filter((name) => unsized.includes(name));
-
-  if (!affected.length) {
-    return;
-  }
-
-  await test.step(`Known issue: ${affected.join(', ')} listed at 100ml`, async () => {
-    knownIssue(
-      `BYOB box line shows no size for products with variant 'Default Title' (${unsized.join(', ')}) – site catalog data`,
-      'TBD',
-    );
-    expect(details).toContain(contents(names));
-  });
-}
-
 /** What each price is, as the `price-changed` note names it. */
 const PRICED: Record<CartItemKind, string> = {
   single: `${brand.data.pdp.product.name} (single)`,
   combo: brand.data.pdp.combo.name,
-  box2: brand.data.buildYourBox.cartLine(2),
-  box3: brand.data.buildYourBox.cartLine(3),
 };
 
 /** Each worker reads the live prices once, once all of them could be read. */
@@ -321,8 +315,8 @@ let livePrices: Prices | undefined;
 
 /**
  * The live prices, read from the product pages as served: a single from
- * the reference perfume, the combo from its pairing block on that page,
- * and each box from the product behind it. A price that cannot be read
+ * the reference perfume and the combo from its pairing block on that
+ * page. A price that cannot be read
  * falls back to the baseline and is listed in `unread`.
  */
 async function pricesOf(
@@ -334,12 +328,9 @@ async function pricesOf(
 
   const sel = brand.selectors.pdp;
   const product = brand.data.pdp.product.handle;
-  const boxes = brand.data.buildYourBox.boxHandles;
   const sources: Record<CartItemKind, [string, string]> = {
     single: [product, `${sel.root} ${sel.price}`],
     combo: [product, sel.comboPrice],
-    box2: [boxes.box2, `${sel.root} ${sel.price}`],
-    box3: [boxes.box3, `${sel.root} ${sel.price}`],
   };
   const prices = { ...BASELINE };
   const unread: CartItemKind[] = [];
